@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        NO INTERNET permission in v1 baseline.
+        NO READ_SMS / RECEIVE_SMS / SEND_SMS permissions.
+        NO READ_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE (APK inspector uses ACTION_OPEN_DOCUMENT SAF).
+        NO AccessibilityService or VpnService bindings.
+        NO REQUEST_INSTALL_PACKAGES (Separ does not self-update over the network).
+        Package visibility is split by productFlavor:
+          - play flavor: narrow <queries> in src/play/AndroidManifest.xml
+          - direct flavor: QUERY_ALL_PACKAGES in src/direct/AndroidManifest.xml
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="سپر"
+        android:supportsRtl="true"
+        android:theme="@style/SeparTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="سپر">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ProtectionSetupActivity"
+            android:exported="false"
+            android:label="جلوگیری از نصب از لینک‌ها" />
+
+        <activity
+            android:name=".LinkCheckActivity"
+            android:exported="true"
+            android:label="بررسی با سپر">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".PermissionsAuditActivity"
+            android:exported="false"
+            android:label="بررسی دسترسی برنامه‌ها" />
+
+        <activity
+            android:name=".ApkInspectActivity"
+            android:exported="true"
+            android:label="بررسی فایل با سپر">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.android.package-archive" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".FamilySetupActivity"
+            android:exported="false"
+            android:label="ایمن‌سازی گوشی خانواده" />
+
+        <activity
+            android:name=".ScamExamplesActivity"
+            android:exported="false"
+            android:label="تله‌های رایج در ایران" />
+
+        <activity
+            android:name=".EmergencyHelpActivity"
+            android:exported="false"
+            android:label="اقدام فوری" />
+
+        <service
+            android:name=".ThreatMonitorJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".PackageChangeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+</manifest>

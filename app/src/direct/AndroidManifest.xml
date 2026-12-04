@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Direct / F-Droid / Official release flavor:
+        Grants read-only package listing for on-demand device permissions audit.
+        Cannot read SMS content, notification text, or connect to the network.
+    -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+</manifest>

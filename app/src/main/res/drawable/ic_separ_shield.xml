@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Outer Persian Shield silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,4 L40,10.5 L40,22.5 C40,33.2 33.1,41.6 24,44.5 C14.9,41.6 8,33.2 8,22.5 L8,10.5 Z" />
+    <!-- Inner emerald shield accent -->
+    <path
+        android:fillColor="#0E7C66"
+        android:pathData="M24,7.6 L36.6,12.8 L36.6,22.4 C36.6,31.1 31.1,37.9 24,40.4 C16.9,37.9 11.4,31.1 11.4,22.4 L11.4,12.8 Z" />
+    <!-- Crisp checkmark -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M17.5,24.2 L22,28.7 L31.2,18.8" />
+</vector>

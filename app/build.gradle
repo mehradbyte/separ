@@ -1,0 +1,73 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'ir.separ.android'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'ir.separ.android'
+        // API 23 (Android 6.0) covers ~98%+ of active devices in Iran,
+        // while newer Android (API 26–35) automatically unlocks full modern capabilities.
+        minSdk 23
+        targetSdk 35
+        versionCode 22
+        versionName '1.2.0'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('SEPAR_KEYSTORE_PATH')
+            def ksPass = System.getenv('SEPAR_KEYSTORE_PASSWORD')
+            def ksAlias = System.getenv('SEPAR_KEY_ALIAS')
+            def keyPass = System.getenv('SEPAR_KEY_PASSWORD')
+            if (ksPath && ksPass && ksAlias && keyPass) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword keyPass
+            }
+        }
+    }
+
+    flavorDimensions += 'distribution'
+    productFlavors {
+        // Low-permission flavor suitable for Google Play review:
+        // uses narrow <queries> instead of QUERY_ALL_PACKAGES.
+        play {
+            dimension 'distribution'
+            applicationIdSuffix '.play'
+            versionNameSuffix '-play'
+            buildConfigField 'boolean', 'HAS_BROAD_PACKAGE_VISIBILITY', 'false'
+            buildConfigField 'String', 'DISTRIBUTION_CHANNEL', '"play"'
+        }
+
+        // Full-visibility flavor for official website / F-Droid / Bazaar / Myket / direct APK:
+        // includes QUERY_ALL_PACKAGES for full on-demand device permissions audit.
+        direct {
+            dimension 'distribution'
+            buildConfigField 'boolean', 'HAS_BROAD_PACKAGE_VISIBILITY', 'true'
+            buildConfigField 'String', 'DISTRIBUTION_CHANNEL', '"direct"'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (System.getenv('SEPAR_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

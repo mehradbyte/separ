@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Low-permission flavor (Google Play compliant):
+        No QUERY_ALL_PACKAGES. Queries only known browsers, messengers, file managers,
+        selected Iranian/global stores, and verified official Iranian service apps.
+    -->
+    <queries>
+        <!-- Selected Stores & Official OEM Stores -->
+        <package android:name="com.android.vending" />
+        <package android:name="com.farsitel.bazaar" />
+        <package android:name="ir.mservices.market" />
+        <package android:name="com.sec.android.app.samsungapps" />
+        <package android:name="com.xiaomi.mipicks" />
+        <package android:name="com.xiaomi.market" />
+        <package android:name="com.huawei.appmarket" />
+        <package android:name="com.hihonor.appmarket" />
+        <package android:name="com.heytap.market" />
+
+        <!-- Common Browsers -->
+        <package android:name="com.android.chrome" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.opera.browser" />
+        <package android:name="com.mi.globalbrowser" />
+        <package android:name="com.android.browser" />
+
+        <!-- Common Messengers in Iran -->
+        <package android:name="com.whatsapp" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.thunderdog.challegram" />
+        <package android:name="ir.eitaa.messenger" />
+        <package android:name="ir.nasim" />
+        <package android:name="ir.resaneh1.iptv" />
+        <package android:name="mobi.mmdt.ottplus" />
+        <package android:name="com.iGap.iGap" />
+        <package android:name="com.instagram.android" />
+        <package android:name="ir.medu.shad" />
+
+        <!-- Common File Managers & Share Tools -->
+        <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.sec.android.app.myfiles" />
+        <package android:name="com.mi.android.globalFileexplorer" />
+        <package android:name="ru.zdevs.zarchiver" />
+        <package android:name="com.dewmobile.kuaiya.play" />
+        <package android:name="com.dewmobile.kuaiya" />
+        <package android:name="com.lenovo.anyshare.gps" />
+        <package android:name="cn.xender" />
+        <package android:name="pl.solidexplorer2" />
+        <package android:name="com.cxinventor.file.explorer" />
+
+        <!-- Verified Official Iranian Services (for "Open Official App") -->
+        <package android:name="com.digikala" />
+        <package android:name="ir.tara360.app" />
+        <package android:name="com.bmi.bam" />
+        <package android:name="ir.post.tracking" />
+    </queries>
+</manifest>
