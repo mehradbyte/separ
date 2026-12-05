@@ -2,6 +2,7 @@ package ir.separ.android.core;
 
 import java.net.IDN;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -85,7 +86,33 @@ public final class LinkAnalyzer {
     private static final Pattern URL_PATTERN = Pattern.compile(
         "(?i)(?:https?://[^\\s<>\"'\\u200c\\u200f\\u202a-\\u202e]+|" +
         "(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{2,5})?/[^\\s<>\"'\\u200c\\u200f]*|" +
-        "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:ir|com|net|org|shop|site|click|online|xyz|top|info|app|co|io|me|link|tk|ml|ga|cf|gq|pro|vip|store|club|live|icu|cc|tv|in|ru|uk|de|fr|buzz|cfd|sbs|work|cam|pw|fun|rest)(?::\\d{2,5})?(?:/[^\\s<>\"'\\u200c\\u200f]*)?)"
+        "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:ir|com|net|org|shop|site|click|online|xyz|top|info|app|dev|gle|co|io|me|link|tk|ml|ga|cf|gq|pro|vip|store|club|live|icu|cc|tv|in|ru|uk|de|fr|buzz|cfd|sbs|work|cam|pw|fun|rest)(?::\\d{2,5})?(?:/[^\\s<>\"'\\u200c\\u200f]*)?)"
+    );
+
+    private static final Pattern CALL_FORWARDING_CODE_PATTERN = Pattern.compile(
+        "(?i)(?:tel:|\\b|(?<=\\s)|^)(?:\\*\\*?21\\*|\\*\\*?61\\*|\\*\\*?62\\*|\\*\\*?67\\*)[+0-9*#]{4,}"
+    );
+
+    private static final Pattern ANDROID_INTENT_URI_PATTERN = Pattern.compile(
+        "(?i)\\bintent://[^\\s<>\"']+"
+    );
+
+    private static final Pattern REDIRECT_PARAM_PATTERN = Pattern.compile(
+        "(?i)(?:^|[?&])(?:url|redirect|redirect_url|redirect_uri|next|target|continue|dest|destination|goto|q|to)=([^&#]+)"
+    );
+
+    private static final List<String> FREE_CLOUD_HOST_SUFFIXES = Arrays.asList(
+        "pages.dev", "workers.dev", "vercel.app", "netlify.app", "web.app", "firebaseapp.com",
+        "github.io", "onrender.com", "sites.google.com", "forms.gle", "storage.googleapis.com"
+    );
+
+    private static final List<String> EPHEMERAL_TUNNEL_SUFFIXES = Arrays.asList(
+        "trycloudflare.com", "ngrok-free.app", "ngrok.io", "loca.lt"
+    );
+
+    private static final List<String> TELEGRAM_MINIAPP_LURE_KEYWORDS = Arrays.asList(
+        "استارز", "پرمیوم", "پریمیوم", "گیفت", "هدیه", "ایردراپ", "رایگان", "تایید اکانت", "تأیید اکانت",
+        "احراز هویت", "ورود به تلگرام", "stars", "premium", "gift", "airdrop", "verify"
     );
 
     private static final Pattern IPV4_PATTERN = Pattern.compile("^(?:\\d{1,3}\\.){3}\\d{1,3}$");
@@ -197,7 +224,53 @@ public final class LinkAnalyzer {
         boolean hasCredentialCue = containsAny(normalizedText, CREDENTIAL_BANK_KEYWORDS);
         boolean hasInstallCue = containsAny(normalizedText, INSTALL_CUE_KEYWORDS);
         boolean hasVideoLureCue = containsAny(normalizedText, VIDEO_LURE_KEYWORDS);
+        boolean hasTelegramLureCue = containsAny(normalizedText, TELEGRAM_MINIAPP_LURE_KEYWORDS);
         boolean hasApkTextRef = normalizedText.toLowerCase(Locale.ROOT).contains(".apk");
+
+        // 1. Call-forwarding USSD / tel:*21* hijacking check (works even without any web URL!)
+        if (CALL_FORWARDING_CODE_PATTERN.matcher(normalizedText).find()) {
+            totalWeight += 65;
+            evidence.add(new Evidence(
+                "کد دایورت (انتقال) تماس در پیام (*21* / **62*)",
+                "این کد دستوری تماس‌های ورودی شما (از جمله تماس صوتی رمز پویا و کدهای امنیتی) را روی شمارهٔ فرد دیگری دایورت می‌کند. هرگز آن را شماره‌گیری نکن!",
+                65,
+                "قاعدهٔ رفتاری: کد دایورت تماس"
+            ));
+        }
+
+        // 2. Android intent:// deep-link URI check
+        if (ANDROID_INTENT_URI_PATTERN.matcher(input).find()) {
+            totalWeight += 50;
+            evidence.add(new Evidence(
+                "لینک مستقیم سیستمی اندروید (intent://)",
+                "لینک‌های intent:// می‌توانند بدون هشدار عادی، صفحات پنهان یا برنامه‌های خاص را روی گوشی باز کنند و در فیشینگ موبایل سوءاستفاده می‌شوند.",
+                50,
+                "قاعدهٔ رفتاری: لینک سیستمی intent://"
+            ));
+        }
+
+        // 3. Unwrap Open Redirect query parameters (?url=https://evil...) into the URL scan list
+        Set<String> expandedUrls = new LinkedHashSet<>(urls);
+        for (String u : urls) {
+            ParsedUrl outer = parseUrl(u);
+            if (outer == null || outer.host.isEmpty()) continue;
+            List<String> nested = extractRedirectTargets(outer.pathAndQuery);
+            for (String targetUrl : nested) {
+                ParsedUrl inner = parseUrl(targetUrl);
+                if (inner != null && !inner.host.isEmpty() && !sameRootDomain(outer.host, inner.host)) {
+                    totalWeight += 35;
+                    evidence.add(new Evidence(
+                        "مقصد پنهان در ریدایرکت باز (" + outer.host + " ← " + inner.host + ")",
+                        "این لینک ابتدا با دامنهٔ «" + outer.host + "» شروع می‌شود، اما در واقع شما را به دامنهٔ خارجی «"
+                            + inner.host + "» هدایت می‌کند (ترفند Open Redirect).",
+                        35,
+                        "قاعدهٔ رفتاری: ریدایرکت باز (Open Redirect)"
+                    ));
+                    expandedUrls.add(targetUrl);
+                }
+            }
+        }
+        urls = new ArrayList<>(expandedUrls);
 
         // Dynamic SMS font/character obfuscation check (fancy Unicode fonts, Kashida stuffing, ZWSP)
         if (hasTextFontObfuscation(input) && (!urls.isEmpty() || mentionedService != null || hasCredentialCue || hasInstallCue)) {
@@ -277,6 +350,27 @@ public final class LinkAnalyzer {
                     "مهاجمان گاهی بدافزار (APK یا فایل .lnk با ظاهر ویدیو) را داخل فایل فشرده قرار می‌دهند تا از فیلتر پیام‌رسان‌ها عبور کند.",
                     45,
                     "قاعدهٔ رفتاری: فایل فشرده در بافت مشکوک"
+                ));
+            } else if (lowerPath.endsWith(".svg") || lowerPath.contains(".svg?")) {
+                totalWeight += 45;
+                evidence.add(new Evidence(
+                    "لینک فایل SVG مشکوک (فیشینگ با ظاهر تصویر)",
+                    "فایل‌های SVG ظاهراً شبیه تصویر یا فاکتور هستند، اما می‌توانند کد جاوااسکریپت و صفحهٔ ورود جعلی در مرورگر اجرا کنند.",
+                    45,
+                    "قاعدهٔ رفتاری: فایل SVG در لینک"
+                ));
+            } else if ((lowerPath.endsWith(".html") || lowerPath.contains(".html?")
+                || lowerPath.endsWith(".htm") || lowerPath.contains(".htm?"))
+                && (hasCredentialCue || hasInstallCue || mentionedService != null
+                    || HIGH_ABUSE_TLDS.contains(extractTld(parsed.host))
+                    || isFreeCloudHost(parsed.host, lowerPath)
+                    || isEphemeralTunnelHost(parsed.host))) {
+                totalWeight += 40;
+                evidence.add(new Evidence(
+                    "فایل HTML در بافت مشکوک (HTML Smuggling)",
+                    "فیشرها از فایل‌های HTML برای ساخت فرم‌های ورود جعلی و عبور از فیلترهای امنیتی استفاده می‌کنند.",
+                    40,
+                    "قاعدهٔ رفتاری: فایل HTML در بافت مشکوک"
                 ));
             }
 
@@ -383,6 +477,38 @@ public final class LinkAnalyzer {
                     "بسیاری از بدافزارهای بانکی (دعوت‌نامه، ابلاغیه یا وام جعلی) از طریق کانال یا ربات تلگرام پخش می‌شوند. هرگز فایل APK داخل تلگرام را نصب نکن.",
                     30,
                     "قاعدهٔ رفتاری: لینک تلگرام + دعوت به نصب"
+                ));
+            }
+
+            if (("t.me".equals(parsed.host) || "telegram.me".equals(parsed.host))
+                && !lowerPath.contains("separsupport_bot")
+                && (lowerPath.contains("startapp=") || lowerPath.contains("attach=") || lowerPath.endsWith("/app"))
+                && (hasTelegramLureCue || hasCredentialCue)) {
+                totalWeight += 45;
+                evidence.add(new Evidence(
+                    "فیشینگ احتمالی از طریق مینی‌اپ تلگرام (Telegram Mini App)",
+                    "لینک‌های مینی‌اپ تلگرام با طعمهٔ هدیه، استارز، پرمیوم یا تأیید اکانت ممکن است صفحهٔ ورود جعلی نمایش دهند و کل اکانت تلگرام را بدزدند. هرگز کد ورود تلگرام یا اطلاعات بانکی را داخل مینی‌اپ وارد نکن.",
+                    45,
+                    "قاعدهٔ رفتاری: مینی‌اپ تلگرام + طعمه"
+                ));
+            }
+
+            if (isEphemeralTunnelHost(parsed.host)) {
+                totalWeight += 50;
+                evidence.add(new Evidence(
+                    "آدرس تونل موقت غیررسمی (" + parsed.host + ")",
+                    "سرویس‌های تونل موقت (مثل ngrok یا trycloudflare) برای تست برنامه‌نویسان هستند و هیچ بانک یا نهاد رسمی از آن‌ها استفاده نمی‌کند.",
+                    50,
+                    "قاعدهٔ رفتاری: تونل موقت (Cloud Tunnel)"
+                ));
+            } else if (isFreeCloudHost(parsed.host, lowerPath)
+                && (mentionedService != null || hasCredentialCue || hasInstallCue)) {
+                totalWeight += 45;
+                evidence.add(new Evidence(
+                    "استفاده از هاست رایگان یا فرم گوگل برای امور مالی/رسمی (" + parsed.host + ")",
+                    "فیشرها صفحات جعلی بانکی یا دولتی را روی هاست‌های رایگان (مثل pages.dev، vercel.app، firebaseapp یا Google Forms) قرار می‌دهند تا آدرس امن به نظر برسد. هیچ بانک یا نهاد رسمی از این سرویس‌ها استفاده نمی‌کند.",
+                    45,
+                    "قاعدهٔ رفتاری: سوءاستفاده از هاست ابری رایگان"
                 ));
             }
 
@@ -715,5 +841,61 @@ public final class LinkAnalyzer {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    private static List<String> extractRedirectTargets(String pathAndQuery) {
+        if (pathAndQuery == null || pathAndQuery.indexOf('?') < 0) {
+            return Collections.emptyList();
+        }
+        String query = pathAndQuery.substring(pathAndQuery.indexOf('?'));
+        List<String> targets = new ArrayList<>();
+        Matcher m = REDIRECT_PARAM_PATTERN.matcher(query);
+        while (m.find()) {
+            String rawVal = m.group(1);
+            if (rawVal == null || rawVal.isEmpty()) continue;
+            try {
+                String decoded = URLDecoder.decode(rawVal, "UTF-8").trim();
+                String lower = decoded.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                    targets.add(decoded);
+                }
+            } catch (Exception ignored) {
+                // Malformed percent encoding
+            }
+        }
+        return targets;
+    }
+
+    private static boolean sameRootDomain(String hostA, String hostB) {
+        if (hostA == null || hostB == null) return false;
+        String a = hostA.toLowerCase(Locale.ROOT);
+        String b = hostB.toLowerCase(Locale.ROOT);
+        if (a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a)) return true;
+        String[] pa = a.split("\\.");
+        String[] pb = b.split("\\.");
+        if (pa.length >= 2 && pb.length >= 2) {
+            return pa[pa.length - 1].equals(pb[pb.length - 1])
+                && pa[pa.length - 2].equals(pb[pb.length - 2]);
+        }
+        return false;
+    }
+
+    private static boolean isEphemeralTunnelHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        for (String suffix : EPHEMERAL_TUNNEL_SUFFIXES) {
+            if (host.equals(suffix) || host.endsWith("." + suffix)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isFreeCloudHost(String host, String lowerPath) {
+        if (host == null || host.isEmpty()) return false;
+        if ("docs.google.com".equals(host) && lowerPath != null && lowerPath.startsWith("/forms")) {
+            return true;
+        }
+        for (String suffix : FREE_CLOUD_HOST_SUFFIXES) {
+            if (host.equals(suffix) || host.endsWith("." + suffix)) return true;
+        }
+        return false;
     }
 }

@@ -39,6 +39,7 @@ public final class SeparCoreTests {
         testV112IntegrityOemStoresAndFalsePositiveFixes();
         testV113ScrcpyAndNewLures();
         testV120AdvancedAndroidDefenses();
+        testV121GlobalPhishingDefenses();
         System.out.println("ALL " + passed + " SEPAR CORE TESTS PASSED.");
     }
 
@@ -1054,6 +1055,96 @@ public final class SeparCoreTests {
         require(fakeRamzinex.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
             && hasEvidenceTitle(fakeRamzinex, "ناسازگاری دامنه"),
             "v1.2.0: fake Ramzinex phishing domain flagged");
+    }
+
+    private static void testV121GlobalPhishingDefenses() {
+        OfflineThreatList list = OfflineThreatList.bundledDefault();
+
+        // 1. Free Cloud Hosting Abuse (banking/official lure -> flagged; benign personal site -> clean)
+        LinkAnalyzer.Result cloudPhish = LinkAnalyzer.analyze(
+            "تکمیل اطلاعات یارانه و کارت بانکی: https://yarane-check.pages.dev/form", list
+        );
+        require(cloudPhish.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(cloudPhish, "هاست رایگان"),
+            "v1.2.1: banking/subsidy phishing on pages.dev flagged");
+
+        LinkAnalyzer.Result googleFormPhish = LinkAnalyzer.analyze(
+            "شماره کارت و رمز پویا را وارد کنید: https://docs.google.com/forms/d/e/12345/viewform", list
+        );
+        require(googleFormPhish.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(googleFormPhish, "هاست رایگان"),
+            "v1.2.1: Google Form credential phishing flagged");
+
+        LinkAnalyzer.Result tunnelPhish = LinkAnalyzer.analyze("https://my-demo.trycloudflare.com/login", list);
+        require(tunnelPhish.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(tunnelPhish, "تونل موقت"),
+            "v1.2.1: ephemeral trycloudflare tunnel flagged");
+
+        LinkAnalyzer.Result benignGithubIo = LinkAnalyzer.analyze("وبلاگ من: https://mehrad.github.io/notes", list);
+        require(benignGithubIo.verdict == LinkAnalyzer.Verdict.UNVERIFIED && benignGithubIo.evidence.isEmpty(),
+            "v1.2.1: benign personal github.io blog NOT falsely flagged");
+
+        // 2. Open Redirect Abuse (external target unwrapped & scanned; same-domain redirect stays clean)
+        LinkAnalyzer.Result openRedir = LinkAnalyzer.analyze(
+            "https://www.google.com/url?q=https%3A%2F%2Fdavatnames.shop%2Fapp.apk", list
+        );
+        require(openRedir.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER
+            && hasEvidenceTitle(openRedir, "ریدایرکت باز"),
+            "v1.2.1: Open Redirect to known-danger domain unwrapped -> KNOWN_DANGER");
+
+        LinkAnalyzer.Result sameDomainRedir = LinkAnalyzer.analyze(
+            "https://www.digikala.com/users/login/?next=https%3A%2F%2Fwww.digikala.com%2Fcart", list
+        );
+        require(!hasEvidenceTitle(sameDomainRedir, "ریدایرکت باز"),
+            "v1.2.1: same-domain redirect NOT falsely flagged");
+
+        // 3. Telegram Mini App phishing vs normal channel link
+        LinkAnalyzer.Result tmaPhish = LinkAnalyzer.analyze(
+            "دریافت هدیه و استارز رایگان تلگرام: https://t.me/free_stars_bot?startapp=gift123", list
+        );
+        require(tmaPhish.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(tmaPhish, "مینی‌اپ تلگرام"),
+            "v1.2.1: Telegram Mini App free-stars lure flagged");
+
+        LinkAnalyzer.Result normalTg = LinkAnalyzer.analyze("کانال خبری: https://t.me/news_channel", list);
+        require(normalTg.verdict == LinkAnalyzer.Verdict.UNVERIFIED && normalTg.evidence.isEmpty(),
+            "v1.2.1: normal Telegram channel link NOT falsely flagged");
+
+        // 4. Call-forwarding USSD (*21* / **62*) & Android intent:// deep links
+        LinkAnalyzer.Result divertSms = LinkAnalyzer.analyze(
+            "برای فعال‌سازی اینترنت رایگان کد *21*09123456789# را شماره‌گیری کنید", list
+        );
+        require(divertSms.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(divertSms, "کد دایورت"),
+            "v1.2.1: call-forwarding *21* USSD code flagged");
+
+        LinkAnalyzer.Result normalUssd = LinkAnalyzer.analyze("استعلام موجودی بسته با *141# انجام می‌شود", list);
+        require(normalUssd.verdict == LinkAnalyzer.Verdict.UNVERIFIED && normalUssd.evidence.isEmpty(),
+            "v1.2.1: normal *141# USSD code NOT falsely flagged");
+
+        LinkAnalyzer.Result intentUri = LinkAnalyzer.analyze(
+            "intent://pay.evil.site/#Intent;scheme=https;package=com.android.chrome;end", list
+        );
+        require(intentUri.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(intentUri, "intent://"),
+            "v1.2.1: Android intent:// URI flagged");
+
+        // 5. SVG & HTML smuggling vs normal HTML article
+        LinkAnalyzer.Result svgPhish = LinkAnalyzer.analyze("فاکتور خرید: https://files.example.org/invoice.svg", list);
+        require(svgPhish.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(svgPhish, "SVG"),
+            "v1.2.1: .svg phishing link flagged");
+
+        LinkAnalyzer.Result htmlSmuggle = LinkAnalyzer.analyze(
+            "ابلاغیه جدید: https://sana-view.sbs/login.html", list
+        );
+        require(htmlSmuggle.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(htmlSmuggle, "HTML"),
+            "v1.2.1: .html smuggling in suspicious context flagged");
+
+        LinkAnalyzer.Result normalHtml = LinkAnalyzer.analyze("مقاله آموزشی: https://example.org/guide.html", list);
+        require(normalHtml.verdict == LinkAnalyzer.Verdict.UNVERIFIED && normalHtml.evidence.isEmpty(),
+            "v1.2.1: benign .html article NOT falsely flagged");
     }
 
     private static boolean hasEvidenceTitle(LinkAnalyzer.Result r, String needle) {
