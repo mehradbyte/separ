@@ -127,8 +127,26 @@ public final class MainActivity extends Activity {
         UiKit.add(this, root, row2, 10);
 
         // 3. Unified Quick Access & Family Card
-        UiKit.add(this, root, UiKit.sectionLabel(this, "دسترسی سریع و خانواده"), 18);
+        UiKit.add(this, root, UiKit.sectionLabel(this, "راهنما، دسترسی سریع و خانواده"), 18);
         LinearLayout familyGroup = UiKit.groupedCard(this);
+        familyGroup.addView(UiKit.menuRow(
+            this,
+            R.drawable.ic_scam_edu,
+            UiKit.GREEN_SOFT,
+            "راهنمای خیلی سادهٔ سپر (برای پدر و مادر)",
+            "آموزش قدم‌به‌قدم نصب و استفاده بدون اصطلاح فنی",
+            this::showSimpleParentGuideDialog
+        ));
+        familyGroup.addView(UiKit.hairline(this));
+        familyGroup.addView(UiKit.menuRow(
+            this,
+            R.drawable.ic_family_shield,
+            UiKit.GREEN_SOFT,
+            "ایمن‌سازی ۲ دقیقه‌ای گوشی خانواده",
+            "چک‌لیست ۵ مرحله‌ای ساده (بستن لینک‌ها، هشدار خطر و اسکن)",
+            () -> startActivity(new Intent(this, FamilySetupActivity.class))
+        ));
+        familyGroup.addView(UiKit.hairline(this));
         familyGroup.addView(UiKit.menuRow(
             this,
             R.drawable.ic_shield_lock,
@@ -140,15 +158,6 @@ public final class MainActivity extends Activity {
                 i.putExtra(ProtectionSetupActivity.EXTRA_QUICK_LIST, true);
                 startActivity(i);
             }
-        ));
-        familyGroup.addView(UiKit.hairline(this));
-        familyGroup.addView(UiKit.menuRow(
-            this,
-            R.drawable.ic_family_shield,
-            UiKit.GREEN_SOFT,
-            "ایمن‌سازی ۲ دقیقه‌ای گوشی خانواده",
-            "چک‌لیست ۴ مرحله‌ای ساده برای پدر و مادر",
-            () -> startActivity(new Intent(this, FamilySetupActivity.class))
         ));
         familyGroup.addView(UiKit.hairline(this));
         familyGroup.addView(UiKit.menuRow(
@@ -234,6 +243,29 @@ public final class MainActivity extends Activity {
         advancedPanel.setVisibility(View.GONE);
         populateAdvancedPanel(advancedPanel);
         UiKit.add(this, root, advancedPanel, 10);
+    }
+
+    private void showSimpleParentGuideDialog() {
+        String guide =
+            "سلام! کار با «سپر» خیلی ساده است و فقط این ۴ نکته کافی است:\n\n"
+            + "۱. راه‌اندازی اول (فقط یک بار):\n"
+            + "بزن روی «ایمن‌سازی ۲ دقیقه‌ای گوشی خانواده» و آن ۵ مرحلهٔ ساده را یکی‌یکی انجام بده (بستن نصب از لینک‌ها، روشن کردن هشدار هوشمند خطر و یک بار بررسی گوشی).\n\n"
+            + "۲. هر وقت پیامک یا لینک مشکوکی آمد:\n"
+            + "روی لینک نزن! متن پیامک را کپی کن، بیا داخل سپر، بزن روی «بررسی لینک و پیام» و دکمهٔ «چسباندن» را بزن تا سپر بهت بگوید کلاهبرداری است یا نه.\n\n"
+            + "۳. اگر فایلی در تلگرام یا پیام‌رسان فرستادند:\n"
+            + "هرگز مستقیم نصب نکن. اگر شک داشتی اول با بخش «بررسی فایل APK» چکش کن.\n\n"
+            + "۴. اگر اشتباهی روی لینک زدی یا فایلی نصب شد:\n"
+            + "هول نشو! همان لحظه دکمهٔ قرمز «اقدام فوری» در صفحهٔ اصلی را بزن تا قدم‌به‌قدم کمکت کند.\n\n"
+            + "💡 یادت بماند: هیچ بانک، ثنا، پست یا یارانه‌ای از شماره موبایل شخصی پیامک نمی‌دهد و نصب برنامه یا رمز پویا نمی‌خواهد!";
+
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("📖 راهنمای خیلی سادهٔ سپر")
+            .setMessage(guide)
+            .setPositiveButton("شروع ایمن‌سازی ۲ دقیقه‌ای", (d, w) ->
+                startActivity(new Intent(this, FamilySetupActivity.class))
+            )
+            .setNegativeButton("متوجه شدم", null)
+            .show();
     }
 
     private void addTilePair(LinearLayout row, View first, View second) {
