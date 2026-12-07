@@ -153,7 +153,7 @@ public final class VerifiedServices {
             "saman",
             "بانک سامان / بلوبانک",
             Arrays.asList("sb24.ir", "sep.ir", "blubank.com"),
-            Arrays.asList("بانک سامان", "بلوبانک", "بلو بانک", "sb24", "blubank"),
+            Arrays.asList("بانک سامان", "بلوبانک", "بلو بانک", "بلو جونیور", "بلوجونیور", "sb24", "blubank"),
             null
         ),
         new Service(
@@ -265,7 +265,7 @@ public final class VerifiedServices {
             "tax",
             "سازمان امور مالیاتی کشور",
             Arrays.asList("tax.gov.ir", "my.tax.gov.ir"),
-            Arrays.asList("پرونده مالیاتی", "امور مالیاتی", "توقیف حساب مالیاتی", "مالیات", "tax.gov.ir"),
+            Arrays.asList("پرونده مالیاتی", "امور مالیاتی", "توقیف حساب مالیاتی", "اخطار مالیاتی", "رسیدگی مالیاتی", "مالیات", "tax.gov.ir"),
             null
         ),
         new Service(
@@ -286,7 +286,21 @@ public final class VerifiedServices {
             "mehreiran",
             "بانک قرض‌الحسنه مهر ایران",
             Arrays.asList("qmb.ir"),
-            Arrays.asList("مهر ایران", "بانک مهر", "qmb.ir"),
+            Arrays.asList("مهر ایران", "بانک مهر", "کیوبانک", "qbank", "qmb.ir"),
+            null
+        ),
+        new Service(
+            "shahr",
+            "بانک شهر",
+            Arrays.asList("shahr-bank.ir"),
+            Arrays.asList("بانک شهر", "همراه شهر", "shahr-bank.ir"),
+            null
+        ),
+        new Service(
+            "ttbank",
+            "بانک توسعه تعاون",
+            Arrays.asList("ttbank.ir"),
+            Arrays.asList("توسعه تعاون", "بانک توسعه تعاون", "ttbank.ir"),
             null
         ),
         new Service(

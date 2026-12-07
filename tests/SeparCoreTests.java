@@ -40,6 +40,7 @@ public final class SeparCoreTests {
         testV113ScrcpyAndNewLures();
         testV120AdvancedAndroidDefenses();
         testV121GlobalPhishingDefenses();
+        testV123Dec7IntelligenceAndSeasonalLures();
         System.out.println("ALL " + passed + " SEPAR CORE TESTS PASSED.");
     }
 
@@ -1145,6 +1146,53 @@ public final class SeparCoreTests {
         LinkAnalyzer.Result normalHtml = LinkAnalyzer.analyze("مقاله آموزشی: https://example.org/guide.html", list);
         require(normalHtml.verdict == LinkAnalyzer.Verdict.UNVERIFIED && normalHtml.evidence.isEmpty(),
             "v1.2.1: benign .html article NOT falsely flagged");
+    }
+
+    private static void testV123Dec7IntelligenceAndSeasonalLures() {
+        OfflineThreatList list = OfflineThreatList.bundledDefault();
+
+        // 1. Yalda 20M support package FATA warning lure
+        LinkAnalyzer.Result yalda = LinkAnalyzer.analyze(
+            "ثبت‌نام بسته حمایتی ۲۰ میلیون تومانی شب یلدا: https://yalda-gift-ir.com/register", list
+        );
+        require(yalda.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS,
+            "v1.2.3: Yalda 20M support package phishing flagged");
+
+        // 2. Fake tax warning stealing messenger OTP ("اخطار مالیاتی" + "کد ورود")
+        LinkAnalyzer.Result taxOtp = LinkAnalyzer.analyze(
+            "اخطار مالیاتی: برای جلوگیری از مسدودی حساب تجاری کد ورود را ثبت کنید https://tax-panel-ir.sbs/view", list
+        );
+        require(taxOtp.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(taxOtp, "ناسازگاری دامنه"),
+            "v1.2.3: fake tax warning messenger OTP phishing flagged");
+
+        // 3. New Divar -> Telegram RAT lures ("پت‌یار" / "واگذاری تراکتور")
+        LinkAnalyzer.Result petYar = LinkAnalyzer.analyze(
+            "واگذاری سگ به سرپرست مسئولیت‌پذیر، برنامه پت‌یار: https://t.me/petyar_bot", list
+        );
+        require(petYar.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS,
+            "v1.2.3: Pet-Yar Divar->Telegram RAT lure flagged");
+
+        // 4. Raw-IP /d/.../download pattern from real dolatman.html sample
+        LinkAnalyzer.Result rawIpDl = LinkAnalyzer.analyze("http://191.101.157.223/d/8529549801/download", list);
+        require(rawIpDl.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(rawIpDl, "دانلود مستقیم"),
+            "v1.2.3: raw-IP /d/.../download dropper URL flagged");
+
+        // 5. Newly captured real IOCs in OfflineThreatList v5
+        LinkAnalyzer.Result asnkari = LinkAnalyzer.analyze("https://asnkari.xyz/download.php", list);
+        require(asnkari.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER,
+            "v1.2.3: captured asnkari.xyz dropper domain -> KNOWN_DANGER");
+        require(list.matchPackage("net.etebarami.smsgateway") != null,
+            "v1.2.3: captured SMS gateway package matched");
+        require(list.matchApkSha256("75d9d81e789c3f454e52e7ab0f78c38f02ad398f06b52e816f4c2100c7c4b0ca") != null,
+            "v1.2.3: captured rasmi.apk dropper SHA-256 matched");
+
+        // 6. Mehr QBank, Bank Shahr, TTBank official verification
+        LinkAnalyzer.Result fakeQbank = LinkAnalyzer.analyze("بازیابی کیوبانک: https://qbank-mehr.sbs/login", list);
+        require(fakeQbank.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && hasEvidenceTitle(fakeQbank, "ناسازگاری دامنه"),
+            "v1.2.3: fake QBank/Mehr phishing flagged");
     }
 
     private static boolean hasEvidenceTitle(LinkAnalyzer.Result r, String needle) {

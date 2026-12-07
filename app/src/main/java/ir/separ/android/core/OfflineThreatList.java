@@ -234,12 +234,33 @@ public final class OfflineThreatList {
             "high",
             "شناسه بستهٔ بدافزار بانکی CatX Remote."
         ));
+        items.add(new Indicator(
+            "domain",
+            "asnkari.xyz",
+            "Separ field intelligence (Dec 2026 Iranian APK dropper panel)",
+            "high",
+            "دامنهٔ شناخته‌شدهٔ پخش بدافزار اندرویدی (فایل نصبی جعلی)."
+        ));
+        items.add(new Indicator(
+            "package",
+            "net.etebarami.smsgateway",
+            "Separ field intelligence (Dec 2026 Iranian SMS gateway/stealer)",
+            "high",
+            "شناسه بستهٔ بدافزار سرقت و ارسال خودکار پیامک (SMS Gateway)."
+        ));
+        items.add(new Indicator(
+            "apk",
+            "75d9d81e789c3f454e52e7ab0f78c38f02ad398f06b52e816f4c2100c7c4b0ca",
+            "Separ field intelligence (Dec 2026 fake-encrypted dropper with assets/payload.apk)",
+            "high",
+            "فایل بدافزار دراپر شناخته‌شده (دارای رمزنگاری جعلی ZIP و فایل مخفی assets/payload.apk)."
+        ));
         return new OfflineThreatList(
-            "2026.12.02-v4",
-            "2026-12-02",
+            "2026.12.07-v5",
+            "2026-12-07",
             SignatureStatus.BUNDLED_IN_APK,
             items,
-            4
+            5
         );
     }
 }
