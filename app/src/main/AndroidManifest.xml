@@ -2,16 +2,19 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        NO INTERNET permission in v1 baseline.
+        NO INTERNET permission.
         NO READ_SMS / RECEIVE_SMS / SEND_SMS permissions.
-        NO READ_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE (APK inspector uses ACTION_OPEN_DOCUMENT SAF).
+        NO CAMERA permission (QR inspection uses Android Photo/Document Picker & Share Sheet).
+        NO READ_EXTERNAL_STORAGE / MANAGE_EXTERNAL_STORAGE (uses SAF ACTION_OPEN_DOCUMENT).
         NO AccessibilityService or VpnService bindings.
         NO REQUEST_INSTALL_PACKAGES (Separ does not self-update over the network).
+        RECEIVE_BOOT_COMPLETED is used solely for JobScheduler.setPersisted(true) on ThreatMonitorJobService.
         Package visibility is split by productFlavor:
           - play flavor: narrow <queries> in src/play/AndroidManifest.xml
           - direct flavor: QUERY_ALL_PACKAGES in src/direct/AndroidManifest.xml
     -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -44,7 +47,38 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
+
+        <activity
+            android:name=".QrScanActivity"
+            android:exported="true"
+            android:label="بررسی QR با سپر">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="تنظیمات سپر" />
+
+        <activity
+            android:name=".VpnConfigActivity"
+            android:exported="false"
+            android:label="تحلیل محلی تنظیمات اتصال" />
+
+        <activity
+            android:name=".OnboardingActivity"
+            android:exported="false"
+            android:label="آشنایی با سپر" />
 
         <activity
             android:name=".PermissionsAuditActivity"
@@ -66,7 +100,7 @@
         <activity
             android:name=".FamilySetupActivity"
             android:exported="false"
-            android:label="ایمن‌سازی گوشی خانواده" />
+            android:label="تنظیمات خانواده" />
 
         <activity
             android:name=".ScamExamplesActivity"
@@ -83,6 +117,17 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <service
+            android:name=".SeparQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_shield_lock"
+            android:label="بررسی با سپر"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".PackageChangeReceiver"
             android:exported="false">
@@ -91,6 +136,18 @@
                 <action android:name="android.intent.action.PACKAGE_REPLACED" />
                 <data android:scheme="package" />
             </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".SeparWidgetProvider"
+            android:exported="true"
+            android:label="سپر · بررسی سریع">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/separ_widget_info" />
         </receiver>
 
     </application>

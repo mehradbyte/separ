@@ -53,6 +53,7 @@ public final class OfflineThreatList {
     private final Map<String, Indicator> packageMap;
     private final Map<String, Indicator> certMap;
     private final Map<String, Indicator> apkMap;
+    private final Map<String, List<String>> bankCertPins;
     private final List<Indicator> entries;
 
     public OfflineThreatList(
@@ -80,6 +81,7 @@ public final class OfflineThreatList {
         Map<String, Indicator> packages = new HashMap<>();
         Map<String, Indicator> certs = new HashMap<>();
         Map<String, Indicator> apks = new HashMap<>();
+        Map<String, List<String>> bankPins = new HashMap<>();
         for (Indicator item : entries) {
             if ("domain".equals(item.type)) {
                 domains.put(item.value, item);
@@ -89,12 +91,31 @@ public final class OfflineThreatList {
                 certs.put(ApkStructureRules.normalizeHex(item.value), item);
             } else if ("apk".equals(item.type)) {
                 apks.put(ApkStructureRules.normalizeHex(item.value), item);
+            } else if ("bankcert".equals(item.type)) {
+                int sep = item.value.indexOf(':');
+                if (sep > 0 && sep < item.value.length() - 1) {
+                    String bPkg = item.value.substring(0, sep).trim();
+                    String bSha = ApkStructureRules.normalizeHex(item.value.substring(sep + 1));
+                    if (!bPkg.isEmpty() && bSha.length() == 64) {
+                        List<String> listForPkg = bankPins.get(bPkg);
+                        if (listForPkg == null) {
+                            listForPkg = new ArrayList<>();
+                            bankPins.put(bPkg, listForPkg);
+                        }
+                        if (!listForPkg.contains(bSha)) listForPkg.add(bSha);
+                    }
+                }
             }
         }
         this.domainMap = Collections.unmodifiableMap(domains);
         this.packageMap = Collections.unmodifiableMap(packages);
         this.certMap = Collections.unmodifiableMap(certs);
         this.apkMap = Collections.unmodifiableMap(apks);
+        Map<String, List<String>> frozenPins = new HashMap<>();
+        for (Map.Entry<String, List<String>> e : bankPins.entrySet()) {
+            frozenPins.put(e.getKey(), Collections.unmodifiableList(e.getValue()));
+        }
+        this.bankCertPins = Collections.unmodifiableMap(frozenPins);
     }
 
     public List<Indicator> entries() {
@@ -137,8 +158,74 @@ public final class OfflineThreatList {
         return apkMap.get(norm);
     }
 
+    public int domainCount() { return domainMap.size(); }
+    public int packageCount() { return packageMap.size(); }
+    public int certCount() { return certMap.size(); }
+    public int apkCount() { return apkMap.size(); }
+    public int bankCertPackageCount() { return bankCertPins.size(); }
+
+    public int totalBankCertPinCount() {
+        int count = 0;
+        for (List<String> list : bankCertPins.values()) {
+            count += list.size();
+        }
+        return count;
+    }
+
     /**
-     * Default bundled offline list for v1.1.0 (sequenceNumber = 4).
+     * Returns verified official banking cert SHA-256 digests supplied via signed .sepr updates for an exact package.
+     */
+    public List<String> pinnedBankCertsFor(String packageName) {
+        if (packageName == null || packageName.trim().isEmpty()) return Collections.emptyList();
+        List<String> found = bankCertPins.get(packageName.trim().toLowerCase(Locale.ROOT));
+        return found == null ? Collections.<String>emptyList() : found;
+    }
+
+    /**
+     * Parses an ISO date ("YYYY-MM-DD") in pure Java (API 23 compatible) and returns
+     * whole days elapsed since that date, or -1 if unparseable.
+     */
+    public static long daysSinceUpdate(String updatedAtIso, long nowMs) {
+        if (updatedAtIso == null) return -1;
+        String trimmed = updatedAtIso.trim();
+        if (trimmed.length() < 10) return -1;
+        try {
+            int year = Integer.parseInt(trimmed.substring(0, 4));
+            int month = Integer.parseInt(trimmed.substring(5, 7));
+            int day = Integer.parseInt(trimmed.substring(8, 10));
+            if (year < 2020 || month < 1 || month > 12 || day < 1 || day > 31) return -1;
+            java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+            cal.clear();
+            cal.set(year, month - 1, day, 0, 0, 0);
+            long diffMs = nowMs - cal.getTimeInMillis();
+            if (diffMs < 0) return 0;
+            return diffMs / (24L * 60L * 60L * 1000L);
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
+
+    public static boolean isStale(String updatedAtIso, long nowMs) {
+        long days = daysSinceUpdate(updatedAtIso, nowMs);
+        return days > 30;
+    }
+
+    public static String freshnessBadgeFa(String updatedAtIso, long nowMs) {
+        long days = daysSinceUpdate(updatedAtIso, nowMs);
+        if (days < 0) {
+            return "فهرست تهدیدات آفلاین (" + (updatedAtIso == null ? "نامشخص" : updatedAtIso) + ")";
+        }
+        if (days == 0) {
+            return "فهرست تهدیدات: امروز به‌روزرسانی شده";
+        }
+        if (days <= 30) {
+            return "فهرست تهدیدات: " + days + " روز پیش به‌روزرسانی شده";
+        }
+        return "فهرست تهدیدات قدیمی است (" + days + " روز گذشته) · آپدیت آفلاین توصیه می‌شود";
+    }
+
+    /**
+     * Default bundled offline list for v1.3.0 (sequenceNumber = 6).
      * Contains only publicly documented phishing/banking-trojan indicators with explicit sources.
      */
     public static OfflineThreatList bundledDefault() {
@@ -256,11 +343,11 @@ public final class OfflineThreatList {
             "فایل بدافزار دراپر شناخته‌شده (دارای رمزنگاری جعلی ZIP و فایل مخفی assets/payload.apk)."
         ));
         return new OfflineThreatList(
-            "2026.12.07-v5",
-            "2026-12-07",
+            "2026.12.19-v6",
+            "2026-12-19",
             SignatureStatus.BUNDLED_IN_APK,
             items,
-            5
+            6
         );
     }
 }

@@ -11,23 +11,26 @@ import java.security.spec.InvalidKeySpecException;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Cryptographic verifier for Separ Offline Threat-Rules Update Bundles (.sepr).
+ * Cryptographic verifier and strict parser for Separ Offline Threat-Rules Update Bundles (.sepr).
  *
- * Security guarantees:
+ * Security guarantees (P0.1):
  * - Verifies SHA256withECDSA (ECDSA P-256 / secp256r1) over the EXACT raw UTF-8 payload bytes
  *   against Separ's pinned X.509 SPKI public key before parsing a single indicator.
- * - Forging or modifying even 1 byte requires breaking ECDSA P-256 (~2^128 security), which
- *   neither attackers nor AI tools can crack.
- * - Enforces monotonic sequence numbers (anti-rollback: seq > currentSeq) so old signed
- *   bundles cannot overwrite newer threat definitions.
- * - Strictly validates every indicator line (domain, package, cert, apk) and refuses
- *   to poison any domain belonging to VerifiedServices or official Separ package IDs.
+ * - Supports threat indicators (domain, package, cert, apk), verified banking references (bankcert),
+ *   and explicit revocations (revoke_bankcert, revoke_domain, revoke_package, revoke_cert, revoke_apk)
+ *   so merging with bundled defaults NEVER resurrects a revoked reference.
+ * - Strict fail-closed validation: unknown types, malformed records, invalid package IDs, or invalid
+ *   64-hex SHA-256 digests reject the ENTIRE bundle so the last valid active database stays intact.
+ * - Strictly separates malicious `cert` indicators from trusted `bankcert` references.
+ * - Distinguishes new update import (seq > currentActiveSeq) from restart reload (seq > bundledSeq).
  * - Zero Android SDK API >= 26 dependencies (built-in RFC-4648 Base64 decoder, safe on API 23+).
  */
 public final class SignedRulesVerifier {
@@ -39,6 +42,7 @@ public final class SignedRulesVerifier {
     public static final int MAX_BUNDLE_BYTES = 256 * 1024;
     public static final int MAX_ENTRIES = 2000;
     public static final int MAX_LINE_LEN = 512;
+    public static final int SUPPORTED_MAX_SCHEMA = 2;
 
     private static final String HEADER_LINE = "SEPAR-RULES-V1";
     private static final String SIG_PREFIX = "SIGNATURE:";
@@ -52,6 +56,7 @@ public final class SignedRulesVerifier {
         public final OfflineThreatList mergedList;
         public final int bundleSeq;
         public final int addedCount;
+        public final int revokedCount;
 
         public VerificationResult(
             boolean ok,
@@ -60,24 +65,59 @@ public final class SignedRulesVerifier {
             int bundleSeq,
             int addedCount
         ) {
+            this(ok, errorFa, mergedList, bundleSeq, addedCount, 0);
+        }
+
+        public VerificationResult(
+            boolean ok,
+            String errorFa,
+            OfflineThreatList mergedList,
+            int bundleSeq,
+            int addedCount,
+            int revokedCount
+        ) {
             this.ok = ok;
             this.errorFa = errorFa;
             this.mergedList = mergedList;
             this.bundleSeq = bundleSeq;
             this.addedCount = addedCount;
+            this.revokedCount = revokedCount;
         }
 
         public static VerificationResult fail(String msgFa) {
-            return new VerificationResult(false, msgFa, null, 0, 0);
+            return new VerificationResult(false, msgFa, null, 0, 0, 0);
         }
     }
 
+    /**
+     * Imports a newly supplied signed bundle (enforces seq > currentActiveSeq).
+     */
     public static VerificationResult verifyAndMerge(
         byte[] rawBundleBytes,
         OfflineThreatList baseList,
         int minRequiredSeqExclusive
     ) {
         return verifyAndMerge(rawBundleBytes, OFFICIAL_RULES_PUBLIC_KEY_SPKI_B64, baseList, minRequiredSeqExclusive);
+    }
+
+    /**
+     * Reloads an already-accepted persisted signed bundle after app restart (enforces seq > bundledSeq).
+     */
+    public static VerificationResult verifyForReload(
+        byte[] rawBundleBytes,
+        OfflineThreatList bundledBase
+    ) {
+        OfflineThreatList base = bundledBase != null ? bundledBase : OfflineThreatList.bundledDefault();
+        return verifyAndMerge(rawBundleBytes, OFFICIAL_RULES_PUBLIC_KEY_SPKI_B64, base, base.sequenceNumber);
+    }
+
+    public static VerificationResult verifyForReload(
+        byte[] rawBundleBytes,
+        String spkiPublicKeyB64,
+        OfflineThreatList bundledBase
+    ) {
+        OfflineThreatList base = bundledBase != null ? bundledBase : OfflineThreatList.bundledDefault();
+        return verifyAndMerge(rawBundleBytes, spkiPublicKeyB64, base, base.sequenceNumber);
     }
 
     public static VerificationResult verifyAndMerge(
@@ -130,7 +170,7 @@ public final class SignedRulesVerifier {
             return VerificationResult.fail("خطا در تأیید امضای رمزنگاری فایل.");
         }
 
-        // Signature verified cleanly — now parse and validate exact payload text
+        // Signature verified cleanly — now parse and strictly validate every single record
         OfflineThreatList base = baseList != null ? baseList : OfflineThreatList.bundledDefault();
         String payloadText = new String(exactPayloadBytes, StandardCharsets.UTF_8);
         String[] lines = payloadText.split("\n");
@@ -138,13 +178,15 @@ public final class SignedRulesVerifier {
         String version = null;
         int seq = -1;
         String date = null;
+        int schemaVersion = 1;
         List<OfflineThreatList.Indicator> newIndicators = new ArrayList<>();
+        List<Revocation> revocations = new ArrayList<>();
 
-        for (String rawLine : lines) {
-            String line = rawLine.trim();
+        for (int lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+            String line = lines[lineIdx].trim();
             if (line.isEmpty() || line.startsWith("#")) continue;
             if (line.length() > MAX_LINE_LEN) {
-                return VerificationResult.fail("خط بیش از حد طولانی در فایل قوانین دیده شد.");
+                return VerificationResult.fail("خط بیش از حد طولانی در فایل قوانین دیده شد (خط " + (lineIdx + 1) + ").");
             }
 
             if (line.startsWith("version=")) {
@@ -157,19 +199,36 @@ public final class SignedRulesVerifier {
                 }
             } else if (line.startsWith("date=")) {
                 date = line.substring("date=".length()).trim();
+            } else if (line.startsWith("schema=")) {
+                try {
+                    schemaVersion = Integer.parseInt(line.substring("schema=".length()).trim());
+                } catch (NumberFormatException e) {
+                    return VerificationResult.fail("نسخهٔ ساختار (schema) در فایل معتبر نیست.");
+                }
+                if (schemaVersion < 1 || schemaVersion > SUPPORTED_MAX_SCHEMA) {
+                    return VerificationResult.fail("این فایل نیازمند نسخهٔ جدیدتر سپر است (schema=" + schemaVersion + ").");
+                }
             } else if (line.contains("|")) {
-                if (newIndicators.size() >= MAX_ENTRIES) {
-                    return VerificationResult.fail("تعداد شاخص‌ها از سقف مجاز فراتر رفته است.");
+                if (newIndicators.size() + revocations.size() >= MAX_ENTRIES) {
+                    return VerificationResult.fail("تعداد رکوردها از سقف مجاز (" + MAX_ENTRIES + ") فراتر رفته است.");
                 }
-                OfflineThreatList.Indicator parsed = parseAndValidateIndicator(line);
-                if (parsed != null) {
-                    newIndicators.add(parsed);
+                ParseOutcome parsed = parseAndValidateRecord(line, lineIdx + 1);
+                if (parsed.errorFa != null) {
+                    // Fail-closed: reject entire bundle on any malformed/unknown/trust-violating record
+                    return VerificationResult.fail(parsed.errorFa);
                 }
+                if (parsed.revocation != null) {
+                    revocations.add(parsed.revocation);
+                } else if (parsed.indicator != null) {
+                    newIndicators.add(parsed.indicator);
+                }
+            } else {
+                return VerificationResult.fail("دستور یا سطر ناشناخته در فایل قوانین دیده شد (خط " + (lineIdx + 1) + ").");
             }
         }
 
-        if (version == null || version.isEmpty() || seq <= 0 || date == null || !date.matches("\\d{4}-\\d{2}-\\d{2}")) {
-            return VerificationResult.fail("فرادادهٔ نسخه (version/seq/date) در فایل کامل نیست.");
+        if (version == null || version.isEmpty() || seq <= 0 || date == null || !isValidIsoDate(date)) {
+            return VerificationResult.fail("فرادادهٔ نسخه (version/seq/date) در فایل کامل یا معتبر نیست.");
         }
         if (seq <= minRequiredSeqExclusive) {
             return VerificationResult.fail(
@@ -177,10 +236,34 @@ public final class SignedRulesVerifier {
             );
         }
 
+        // Reject contradictory bundle where the exact same cert hash is both malicious `cert` and trusted `bankcert`
+        Set<String> maliciousCerts = new HashSet<>();
+        for (OfflineThreatList.Indicator item : newIndicators) {
+            if ("cert".equals(item.type)) {
+                maliciousCerts.add(item.value);
+            }
+        }
+        for (OfflineThreatList.Indicator item : newIndicators) {
+            if ("bankcert".equals(item.type)) {
+                String sha = extractBankCertSha(item.value);
+                if (maliciousCerts.contains(sha)) {
+                    return VerificationResult.fail("تضاد امنیتی در فایل قوانین: یک گواهی هم‌زمان به‌عنوان بدافزار و مرجع بانکی ثبت شده است.");
+                }
+            }
+        }
+
         Map<String, OfflineThreatList.Indicator> mergedMap = new LinkedHashMap<>();
         for (OfflineThreatList.Indicator item : base.entries()) {
             mergedMap.put(item.type + ":" + item.value, item);
         }
+
+        // Apply revocations FIRST against base so revoked entries cannot survive merge
+        int revoked = 0;
+        for (Revocation rev : revocations) {
+            revoked += applyRevocation(mergedMap, rev);
+        }
+
+        // Then apply new indicators (and re-apply revocations if a bundle revoked its own base entry)
         int added = 0;
         for (OfflineThreatList.Indicator item : newIndicators) {
             String key = item.type + ":" + item.value;
@@ -190,6 +273,11 @@ public final class SignedRulesVerifier {
             mergedMap.put(key, item);
         }
 
+        // Re-enforce revocations so a revoked bankcert or indicator is guaranteed absent after merge
+        for (Revocation rev : revocations) {
+            applyRevocation(mergedMap, rev);
+        }
+
         OfflineThreatList merged = new OfflineThreatList(
             version,
             date,
@@ -197,39 +285,183 @@ public final class SignedRulesVerifier {
             new ArrayList<>(mergedMap.values()),
             seq
         );
-        return new VerificationResult(true, null, merged, seq, added);
+        return new VerificationResult(true, null, merged, seq, added, revoked);
     }
 
-    private static OfflineThreatList.Indicator parseAndValidateIndicator(String line) {
+    private static int applyRevocation(Map<String, OfflineThreatList.Indicator> map, Revocation rev) {
+        int removed = 0;
+        if ("bankcert".equals(rev.targetType) && rev.value.endsWith(":*")) {
+            String pkgPrefix = "bankcert:" + rev.value.substring(0, rev.value.length() - 1);
+            List<String> toRemove = new ArrayList<>();
+            for (String k : map.keySet()) {
+                if (k.startsWith(pkgPrefix)) {
+                    toRemove.add(k);
+                }
+            }
+            for (String k : toRemove) {
+                map.remove(k);
+                removed++;
+            }
+            return removed;
+        }
+        String key = rev.targetType + ":" + rev.value;
+        if (map.remove(key) != null) {
+            removed++;
+        }
+        return removed;
+    }
+
+    private static final class Revocation {
+        final String targetType;
+        final String value;
+
+        Revocation(String targetType, String value) {
+            this.targetType = targetType;
+            this.value = value;
+        }
+    }
+
+    private static final class ParseOutcome {
+        final OfflineThreatList.Indicator indicator;
+        final Revocation revocation;
+        final String errorFa;
+
+        private ParseOutcome(OfflineThreatList.Indicator indicator, Revocation revocation, String errorFa) {
+            this.indicator = indicator;
+            this.revocation = revocation;
+            this.errorFa = errorFa;
+        }
+
+        static ParseOutcome ok(OfflineThreatList.Indicator ind) { return new ParseOutcome(ind, null, null); }
+        static ParseOutcome revoke(Revocation rev) { return new ParseOutcome(null, rev, null); }
+        static ParseOutcome err(String msg) { return new ParseOutcome(null, null, msg); }
+    }
+
+    private static ParseOutcome parseAndValidateRecord(String line, int lineNum) {
         String[] parts = line.split("\\|", 5);
-        if (parts.length < 5) return null;
+        if (parts.length < 5) {
+            return ParseOutcome.err("ساختار رکورد ناقص است (خط " + lineNum + ").");
+        }
         String type = parts[0].trim().toLowerCase(Locale.ROOT);
-        String value = parts[1].trim().toLowerCase(Locale.ROOT);
+        String rawValue = parts[1].trim();
+        String value = rawValue.toLowerCase(Locale.ROOT);
         String confidence = parts[2].trim().toLowerCase(Locale.ROOT);
         String source = parts[3].trim();
         String noteFa = parts[4].trim();
-        if (value.isEmpty() || source.isEmpty() || noteFa.isEmpty()) return null;
+
+        if (value.isEmpty() || source.isEmpty() || noteFa.isEmpty()) {
+            return ParseOutcome.err("فیلدهای الزامی رکورد خالی هستند (خط " + lineNum + ").");
+        }
+        if (!"high".equals(confidence) && !"medium".equals(confidence) && !"low".equals(confidence)) {
+            return ParseOutcome.err("سطح اطمینان رکورد معتبر نیست (خط " + lineNum + ").");
+        }
 
         if ("domain".equals(type)) {
             if (value.length() < 4 || !value.contains(".") || value.contains("*") || value.contains(" ")
                 || value.contains("/") || VerifiedServices.findOwnerByHost(value) != null) {
-                return null;
+                return ParseOutcome.err("دامنهٔ نامعتبر یا مغایر با سرویس رسمی در فایل قوانین (خط " + lineNum + ").");
             }
-            return new OfflineThreatList.Indicator("domain", value, source, confidence, noteFa);
+            return ParseOutcome.ok(new OfflineThreatList.Indicator("domain", value, source, confidence, noteFa));
         }
+
         if ("package".equals(type)) {
-            if (!value.contains(".") || value.contains(" ") || "ir.separ.android".equals(value)
-                || "ir.separ.android.play".equals(value)) {
-                return null;
+            if (!isValidPackageName(value) || "ir.separ.android".equals(value) || "ir.separ.android.play".equals(value)) {
+                return ParseOutcome.err("شناسه بستهٔ نامعتبر در فایل قوانین (خط " + lineNum + ").");
             }
-            return new OfflineThreatList.Indicator("package", value, source, confidence, noteFa);
+            return ParseOutcome.ok(new OfflineThreatList.Indicator("package", value, source, confidence, noteFa));
         }
+
         if ("cert".equals(type) || "apk".equals(type)) {
             String hex = ApkStructureRules.normalizeHex(value);
-            if (!isHex64(hex)) return null;
-            return new OfflineThreatList.Indicator(type, hex, source, confidence, noteFa);
+            if (!isHex64(hex)) {
+                return ParseOutcome.err("اثرانگشت SHA-256 نامعتبر در رکورد " + type + " (خط " + lineNum + ").");
+            }
+            return ParseOutcome.ok(new OfflineThreatList.Indicator(type, hex, source, confidence, noteFa));
         }
-        return null;
+
+        if ("bankcert".equals(type)) {
+            String normalized = normalizeAndValidateBankCertValue(value, false);
+            if (normalized == null) {
+                return ParseOutcome.err("رکورد مرجع بانکی (bankcert) مخدوش یا نامعتبر است (خط " + lineNum + ").");
+            }
+            return ParseOutcome.ok(new OfflineThreatList.Indicator("bankcert", normalized, source, confidence, noteFa));
+        }
+
+        if ("revoke_bankcert".equals(type)) {
+            String normalized = normalizeAndValidateBankCertValue(value, true);
+            if (normalized == null) {
+                return ParseOutcome.err("رکورد لغو مرجع بانکی (revoke_bankcert) نامعتبر است (خط " + lineNum + ").");
+            }
+            return ParseOutcome.revoke(new Revocation("bankcert", normalized));
+        }
+
+        if ("revoke_domain".equals(type)) {
+            if (value.length() < 4 || !value.contains(".") || value.contains(" ") || value.contains("/")) {
+                return ParseOutcome.err("رکورد لغو دامنه نامعتبر است (خط " + lineNum + ").");
+            }
+            return ParseOutcome.revoke(new Revocation("domain", value));
+        }
+
+        if ("revoke_package".equals(type)) {
+            if (!isValidPackageName(value)) {
+                return ParseOutcome.err("رکورد لغو بسته نامعتبر است (خط " + lineNum + ").");
+            }
+            return ParseOutcome.revoke(new Revocation("package", value));
+        }
+
+        if ("revoke_cert".equals(type) || "revoke_apk".equals(type)) {
+            String hex = ApkStructureRules.normalizeHex(value);
+            if (!isHex64(hex)) {
+                return ParseOutcome.err("رکورد لغو هش نامعتبر است (خط " + lineNum + ").");
+            }
+            return ParseOutcome.revoke(new Revocation(type.substring("revoke_".length()), hex));
+        }
+
+        return ParseOutcome.err("نوع رکورد ناشناخته در فایل قوانین («" + type + "» در خط " + lineNum + ").");
+    }
+
+    /**
+     * Validates `packageName:sha256` (where sha256 may contain colons/uppercase before normalization)
+     * or `packageName:*` when allowWildcardForRevocation is true.
+     */
+    static String normalizeAndValidateBankCertValue(String raw, boolean allowWildcardForRevocation) {
+        if (raw == null) return null;
+        int firstColon = raw.indexOf(':');
+        if (firstColon <= 0 || firstColon >= raw.length() - 1) return null;
+        String pkg = raw.substring(0, firstColon).trim().toLowerCase(Locale.ROOT);
+        String rest = raw.substring(firstColon + 1).trim();
+        if (!isValidPackageName(pkg)) return null;
+        if ("ir.separ.android".equals(pkg) || "ir.separ.android.play".equals(pkg)) return null;
+        if (allowWildcardForRevocation && "*".equals(rest)) {
+            return pkg + ":*";
+        }
+        String hex = ApkStructureRules.normalizeHex(rest);
+        if (!isHex64(hex)) return null;
+        return pkg + ":" + hex;
+    }
+
+    private static String extractBankCertSha(String normalizedBankCertValue) {
+        int idx = normalizedBankCertValue.indexOf(':');
+        return idx >= 0 ? normalizedBankCertValue.substring(idx + 1) : "";
+    }
+
+    private static boolean isValidPackageName(String pkg) {
+        if (pkg == null || pkg.length() < 3 || pkg.length() > 160) return false;
+        if (!pkg.contains(".") || pkg.startsWith(".") || pkg.endsWith(".") || pkg.contains("..")) return false;
+        for (int i = 0; i < pkg.length(); i++) {
+            char c = pkg.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_';
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    private static boolean isValidIsoDate(String date) {
+        if (date == null || !date.matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+        int year = Integer.parseInt(date.substring(0, 4));
+        int month = Integer.parseInt(date.substring(5, 7));
+        int day = Integer.parseInt(date.substring(8, 10));
+        return year >= 2024 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
     }
 
     private static boolean isHex64(String s) {

@@ -16,6 +16,8 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import ir.separ.android.core.AuditHistoryRules;
+import ir.separ.android.core.BankAppVerifier;
 import ir.separ.android.core.DeviceIntegrityRules;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -193,7 +195,7 @@ public final class PermissionsAuditActivity extends Activity {
 
         worker.execute(() -> {
             try {
-                final DeviceAudit.Scan report = DeviceAudit.scan(getApplicationContext(), include);
+                final DeviceAudit.Scan report = DeviceAudit.scan(getApplicationContext(), include, true);
                 ThreatNotifier.recordUserViewedReport(getApplicationContext(), report);
                 runOnUiThread(() -> {
                     if (!isDestroyed() && !isFinishing()) {
@@ -213,6 +215,76 @@ public final class PermissionsAuditActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void renderChangesDiffCard(AuditHistoryRules.Diff diff) {
+        if (diff == null) return;
+        if (!diff.hasBaseline) {
+            LinearLayout baseCard = UiKit.card(this, UiKit.SLATE_SOFT);
+            UiKit.add(this, baseCard, UiKit.text(this, "📋 گزارش تغییرات گوشی فعال شد", 14, UiKit.INK, true), 0);
+            UiKit.add(
+                this,
+                baseCard,
+                UiKit.text(
+                    this,
+                    "این اولین بررسی ثبت‌شده است. از بررسی بعدی، هر برنامهٔ تازه نصب‌شده یا دسترسی جدیدی که به برنامه‌ها اضافه شود همین‌جا جداگانه گزارش می‌شود.",
+                    12,
+                    UiKit.MUTED,
+                    false
+                ),
+                4
+            );
+            UiKit.add(this, results, baseCard, 8);
+            return;
+        }
+        if (!diff.hasAnyChanges()) {
+            LinearLayout cleanCard = UiKit.card(this, UiKit.GREEN_SOFT);
+            UiKit.add(this, cleanCard, UiKit.text(this, "✓ تغییرات از آخرین بررسی: بدون تغییر جدید", 14, UiKit.GREEN, true), 0);
+            UiKit.add(
+                this,
+                cleanCard,
+                UiKit.text(this, "هیچ برنامهٔ جدیدی نصب نشده و دسترسی حساس تازه‌ای به برنامه‌ها اضافه نشده است.", 12, UiKit.INK, false),
+                4
+            );
+            UiKit.add(this, results, cleanCard, 8);
+            return;
+        }
+
+        boolean risky = diff.hasRiskyChanges();
+        LinearLayout diffCard = UiKit.card(this, risky ? UiKit.AMBER_SOFT : UiKit.CARD);
+        UiKit.add(
+            this,
+            diffCard,
+            UiKit.text(
+                this,
+                (risky ? "🔔 تغییرات مهم از آخرین بررسی" : "📋 تغییرات از آخرین بررسی"),
+                15,
+                risky ? UiKit.AMBER : UiKit.INK,
+                true
+            ),
+            0
+        );
+        if (!diff.addedApps.isEmpty()) {
+            UiKit.add(this, diffCard, UiKit.text(this, "برنامه‌های تازه نصب‌شده (" + diff.addedApps.size() + "):", 13, UiKit.INK, true), 6);
+            int limit = Math.min(diff.addedApps.size(), 6);
+            for (int i = 0; i < limit; i++) {
+                AuditHistoryRules.AppRecord r = diff.addedApps.get(i);
+                String tag = r.tier == 2 ? " [پرریسک]" : (r.tier == 1 ? " [متوسط]" : " [کم‌خطر]");
+                UiKit.add(this, diffCard, UiKit.text(this, "• " + r.label + tag, 13, r.tier == 2 ? UiKit.RED : UiKit.INK, r.tier == 2), 2);
+            }
+        }
+        if (!diff.escalatedApps.isEmpty()) {
+            UiKit.add(this, diffCard, UiKit.text(this, "دسترسی‌های تازه‌اضافه‌شده (" + diff.escalatedApps.size() + "):", 13, UiKit.RED, true), 8);
+            int limit = Math.min(diff.escalatedApps.size(), 6);
+            for (int i = 0; i < limit; i++) {
+                AuditHistoryRules.Escalation esc = diff.escalatedApps.get(i);
+                UiKit.add(this, diffCard, UiKit.text(this, "• " + esc.current.label + " — " + esc.summaryFa, 13, UiKit.INK, false), 2);
+            }
+        }
+        if (!diff.removedApps.isEmpty()) {
+            UiKit.add(this, diffCard, UiKit.text(this, "برنامه‌های حذف‌شده از بررسی قبل: " + diff.removedApps.size() + " مورد", 12, UiKit.MUTED, false), 6);
+        }
+        UiKit.add(this, results, diffCard, 8);
     }
 
     private void renderDeviceIntegrityCard(DeviceIntegrityRules.Assessment integrity) {
@@ -281,10 +353,14 @@ public final class PermissionsAuditActivity extends Activity {
         results.removeAllViews();
 
         status.setText(
-            lastReport.inspected + " برنامه بررسی شد · "
-                + "قرمز (پرریسک): " + lastReport.highCount
-                + " · زرد (متوسط): " + lastReport.mediumCount
-                + " · سبز (کم‌خطر): " + lastReport.safeCount
+            "بسته‌های قابل‌مشاهده: " + lastReport.visibleTotal
+                + " · بررسی‌شده: " + lastReport.inspected
+                + " · سیستمی ردشده: " + lastReport.skippedSystem
+                + (lastReport.errorCount > 0 ? " · خطادار: " + lastReport.errorCount : "")
+                + "\nپرریسک: " + lastReport.highCount
+                + " · متوسط: " + lastReport.mediumCount
+                + " · بدون دسترسی حساس: " + lastReport.safeCount
+                + " · مدت: " + lastReport.durationMs + "ms · قواعد: " + lastReport.rulesVersion
         );
 
         for (String limitation : lastReport.limitations) {
@@ -292,6 +368,9 @@ public final class PermissionsAuditActivity extends Activity {
             UiKit.add(this, warn, UiKit.text(this, limitation, 14, UiKit.AMBER, false), 0);
             UiKit.add(this, results, warn, 6);
         }
+
+        // Phone Changes Diff Card ("گزارش تغییرات گوشی از آخرین بررسی")
+        renderChangesDiffCard(lastReport.changesDiff);
 
         // Offline Basic Device Integrity Card (Root, Verified Boot, User CA MitM, Security Patch age)
         renderDeviceIntegrityCard(lastReport.integrity);
@@ -374,6 +453,45 @@ public final class PermissionsAuditActivity extends Activity {
             UiKit.add(this, box, id, 2);
 
             UiKit.add(this, box, UiKit.badge(this, summary, badgeColor, badgeBg), 8);
+
+            if (item.bankVerification != null
+                && item.bankVerification.status != BankAppVerifier.Status.NOT_BANKING_APP) {
+                boolean bankBad = item.bankVerification.status.isHighRisk;
+                boolean bankPinned = item.bankVerification.status == BankAppVerifier.Status.OFFICIAL_CERT_PINNED;
+                boolean bankUnavail = item.bankVerification.status == BankAppVerifier.Status.VERIFICATION_UNAVAILABLE;
+                String iconPrefix = bankBad ? "🔴 " : (bankPinned ? "🟢 " : (bankUnavail ? "⚪ " : "🟡 "));
+                int bTextColor = bankBad ? UiKit.RED : (bankPinned ? UiKit.GREEN : (bankUnavail ? UiKit.MUTED : UiKit.AMBER));
+                int bBgColor = bankBad ? UiKit.CARD : (bankPinned ? UiKit.GREEN_SOFT : (bankUnavail ? UiKit.SLATE_SOFT : UiKit.AMBER_SOFT));
+                UiKit.add(
+                    this,
+                    box,
+                    UiKit.badge(
+                        this,
+                        iconPrefix + item.bankVerification.status.labelFa,
+                        bTextColor,
+                        bBgColor
+                    ),
+                    6
+                );
+                if (item.bankVerification.coverageNoteFa != null) {
+                    UiKit.add(this, box, UiKit.text(this, item.bankVerification.coverageNoteFa, 11, UiKit.MUTED, false), 4);
+                }
+                if (!bankBad && !bankUnavail && item.bankVerification.certSha256 != null && item.bankVerification.certSha256.length() >= 16) {
+                    UiKit.add(
+                        this,
+                        box,
+                        UiKit.text(
+                            this,
+                            (bankPinned ? "تطابق امضای رسمی تأیید شد" : "مقایسهٔ محلی فعال شد (مرجع مستقل هنوز ثبت نشده)")
+                                + " · SHA-256: " + item.bankVerification.certSha256.substring(0, 16) + "…",
+                            11,
+                            UiKit.MUTED,
+                            false
+                        ),
+                        4
+                    );
+                }
+            }
 
             if (tier == 2 && item.result.reason != null) {
                 UiKit.add(this, box, UiKit.text(this, item.result.reason, 14, UiKit.RED, true), 6);

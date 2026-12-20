@@ -41,6 +41,8 @@ public final class SeparCoreTests {
         testV120AdvancedAndroidDefenses();
         testV121GlobalPhishingDefenses();
         testV123Dec7IntelligenceAndSeasonalLures();
+        testV130BankQrDiffAndFreshness();
+        testV140P0AndFeatures();
         System.out.println("ALL " + passed + " SEPAR CORE TESTS PASSED.");
     }
 
@@ -722,7 +724,6 @@ public final class SeparCoreTests {
             + "seq=10\n"
             + "date=2026-12-02\n"
             + "domain|tzrat-c2-demo.shop|high|Separ Test|دامنه مخرب تست\n"
-            + "domain|shaparak.ir|high|Poison Attempt|تلاش مسموم‌سازی دامنه‌ رسمی\n"
             + "package|com.tzrat.fakechrome|high|Separ Test|پکیج بدافزار تست\n"
             + "cert|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|high|Separ Test|گواهی بدافزار تست\n"
             + "apk|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|high|Separ Test|هش فایل تست\n";
@@ -730,7 +731,7 @@ public final class SeparCoreTests {
 
         byte[] signedBundle = buildSignedTestBundle(validKp, payloadBytes);
 
-        // 1. Valid signature succeeds, merges 4 threat types, and ignores poisoned official domain
+        // 1. Valid signature succeeds and merges 4 threat types
         SignedRulesVerifier.VerificationResult ok = SignedRulesVerifier.verifyAndMerge(
             signedBundle, validPubB64, base, base.sequenceNumber
         );
@@ -739,12 +740,23 @@ public final class SeparCoreTests {
             "rules: merged status marked SIGNED_UPDATE_VERIFIED");
         require(ok.mergedList.matchDomain("tzrat-c2-demo.shop") != null, "rules: dynamic domain active");
         require(ok.mergedList.matchDomain("davatnames.shop") != null, "rules: base bundled domains preserved");
-        require(ok.mergedList.matchDomain("shaparak.ir") == null, "rules: official domain poisoning rejected");
         require(ok.mergedList.matchPackage("com.tzrat.fakechrome") != null, "rules: dynamic package active");
         require(ok.mergedList.matchCertSha256("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") != null,
             "rules: dynamic cert SHA-256 active");
         require(ok.mergedList.matchApkSha256("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb") != null,
             "rules: dynamic apk SHA-256 active");
+
+        // 1b. P0.1 fail-closed: attempting to poison an official domain rejects the ENTIRE bundle
+        String poisonPayload = ""
+            + "version=2026.12.02-v11\n"
+            + "seq=11\n"
+            + "date=2026-12-02\n"
+            + "domain|shaparak.ir|high|Poison Attempt|تلاش مسموم‌سازی دامنه رسمی\n";
+        SignedRulesVerifier.VerificationResult poisonRes = SignedRulesVerifier.verifyAndMerge(
+            buildSignedTestBundle(validKp, poisonPayload.getBytes(StandardCharsets.UTF_8)),
+            validPubB64, base, 10
+        );
+        require(!poisonRes.ok && poisonRes.mergedList == null, "rules: official domain poisoning rejects entire bundle (fail-closed)");
 
         // 2. Flipping a SINGLE byte in payload MUST fail ECDSA verification
         byte[] tampered = Arrays.copyOf(signedBundle, signedBundle.length);
@@ -1193,6 +1205,495 @@ public final class SeparCoreTests {
         require(fakeQbank.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
             && hasEvidenceTitle(fakeQbank, "ناسازگاری دامنه"),
             "v1.2.3: fake QBank/Mehr phishing flagged");
+    }
+
+    private static void testV130BankQrDiffAndFreshness() {
+        OfflineThreatList list = OfflineThreatList.bundledDefault();
+        String p = AuditRules.PREFIX;
+        String certA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        String certB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        // 1. BankAppVerifier: Official Iranian banking app -> OFFICIAL_MATCH (zero false positive)
+        BankAppVerifier.Result okMellat = BankAppVerifier.verify(
+            "همراه بانک ملت", "com.pmb.mobile", certA, "CN=Behpardakht Mellat", false, "",
+            Set.of(p + "CAMERA"), false, false, false
+        );
+        require(okMellat.status == BankAppVerifier.Status.OFFICIAL_MATCH && !okMellat.status.isHighRisk,
+            "v1.3.0: official Mellat app -> OFFICIAL_MATCH");
+
+        // 2. BankAppVerifier: Impersonating Iranian bank under fake package -> IMPERSONATION_FAKE_PACKAGE
+        BankAppVerifier.Result fakeMellat = BankAppVerifier.verify(
+            "همراه بانک ملت", "com.fake.mellat.phish", certA, "CN=Unknown", false, "",
+            Set.of(), false, false, false
+        );
+        require(fakeMellat.status == BankAppVerifier.Status.IMPERSONATION_FAKE_PACKAGE && fakeMellat.status.isHighRisk,
+            "v1.3.0: fake Mellat package -> IMPERSONATION_FAKE_PACKAGE");
+
+        BankAppVerifier.Result fakeBlu = BankAppVerifier.verify(
+            "بلوبانک", "org.stealer.blubank", certA, "CN=Unknown", false, "",
+            Set.of(), false, false, false
+        );
+        require(fakeBlu.status == BankAppVerifier.Status.IMPERSONATION_FAKE_PACKAGE,
+            "v1.3.0: fake BluBank package -> IMPERSONATION_FAKE_PACKAGE");
+
+        // 3. BankAppVerifier: Debug / tampered cert -> TAMPERED_SIGNING_CERT
+        BankAppVerifier.Result debugBam = BankAppVerifier.verify(
+            "بام ملی", "ir.bmi.bam", certA, "CN=Android Debug, O=Android", false, "",
+            Set.of(), false, false, false
+        );
+        require(debugBam.status == BankAppVerifier.Status.TAMPERED_SIGNING_CERT,
+            "v1.3.0: Android Debug cert on Bam -> TAMPERED_SIGNING_CERT");
+
+        // 4. BankAppVerifier: TOFU cert changed from previously pinned -> TAMPERED_SIGNING_CERT
+        BankAppVerifier.Result changedCert = BankAppVerifier.verify(
+            "بام ملی", "ir.bmi.bam", certB, "CN=Repackaged", false, certA,
+            Set.of(), false, false, false
+        );
+        require(changedCert.status == BankAppVerifier.Status.TAMPERED_SIGNING_CERT,
+            "v1.3.0: TOFU cert change on Bam -> TAMPERED_SIGNING_CERT");
+
+        // 5. BankAppVerifier: Trojan permissions (Accessibility / SEND+READ SMS) -> SUSPICIOUS_BANK_PERMISSIONS
+        BankAppVerifier.Result trojanBank = BankAppVerifier.verify(
+            "همراه بانک صادرات", "ir.bsi.mobilebank", certA, "CN=BSI", false, "",
+            Set.of(p + "READ_SMS", p + "SEND_SMS"), false, false, false
+        );
+        require(trojanBank.status == BankAppVerifier.Status.SUSPICIOUS_BANK_PERMISSIONS,
+            "v1.3.0: bank app with SEND_SMS+READ_SMS -> SUSPICIOUS_BANK_PERMISSIONS");
+
+        // 6. BankAppVerifier: Non-banking app untouched -> NOT_BANKING_APP
+        BankAppVerifier.Result nonBank = BankAppVerifier.verify(
+            "تلگرام", "org.telegram.messenger", certA, "CN=Telegram", false, "",
+            Set.of(p + "CAMERA"), false, false, false
+        );
+        require(nonBank.status == BankAppVerifier.Status.NOT_BANKING_APP,
+            "v1.3.0: non-banking app -> NOT_BANKING_APP");
+
+        // 7. AuditRules integration with bankAlert -> Tier 2
+        AuditRules.Assessment bankAudit = AuditRules.assess(
+            Set.of(), false, false, false, false, false, false, false, false, false, null, false,
+            false, false, false, false, false, false, false, fakeMellat
+        );
+        require(bankAudit.tier == 2 && bankAudit.hasBankAlert,
+            "v1.3.0: AuditRules elevates fake banking app to Tier 2");
+
+        // 8. QrPayloadRules: USSD call-forwarding hijack inside QR
+        QrPayloadRules.QrResult qrUssd = QrPayloadRules.analyze("tel:*21*09123456789#", list);
+        require(qrUssd.payloadType == QrPayloadRules.PayloadType.USSD_OR_CALL
+            && qrUssd.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER,
+            "v1.3.0: QR USSD *21* call forwarding -> KNOWN_DANGER");
+
+        // 9. QrPayloadRules: Direct APK download inside QR
+        QrPayloadRules.QrResult qrApk = QrPayloadRules.analyze("https://example.xyz/sana.apk", list);
+        require(qrApk.payloadType == QrPayloadRules.PayloadType.APP_INSTALL_OR_INTENT
+            && qrApk.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER,
+            "v1.3.0: QR .apk link -> KNOWN_DANGER");
+
+        // 10. QrPayloadRules: Known phishing domain inside QR
+        QrPayloadRules.QrResult qrPhish = QrPayloadRules.analyze("https://davatnames.shop/invite", list);
+        require(qrPhish.payloadType == QrPayloadRules.PayloadType.URL
+            && qrPhish.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER,
+            "v1.3.0: QR known phishing domain -> KNOWN_DANGER");
+
+        // 11. QrPayloadRules: SMS trigger inside QR
+        QrPayloadRules.QrResult qrSms = QrPayloadRules.analyze("smsto:982000:YES", list);
+        require(qrSms.payloadType == QrPayloadRules.PayloadType.SMS_TRIGGER
+            && qrSms.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS,
+            "v1.3.0: QR smsto trigger -> REVIEW_SIGNS");
+
+        // 12. QrPayloadRules: Open Wi-Fi vs WPA Wi-Fi
+        QrPayloadRules.QrResult qrOpenWifi = QrPayloadRules.analyze("WIFI:T:nopass;S:FreeAirportWifi;;", list);
+        require(qrOpenWifi.payloadType == QrPayloadRules.PayloadType.WIFI_CONFIG
+            && qrOpenWifi.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS
+            && qrOpenWifi.explanationFa.contains("FreeAirportWifi"),
+            "v1.3.0: QR open Wi-Fi -> REVIEW_SIGNS with SSID");
+
+        QrPayloadRules.QrResult qrWpaWifi = QrPayloadRules.analyze("WIFI:T:WPA;S:HomeNet;P:secret123;;", list);
+        require(qrWpaWifi.payloadType == QrPayloadRules.PayloadType.WIFI_CONFIG
+            && qrWpaWifi.verdict == LinkAnalyzer.Verdict.UNVERIFIED,
+            "v1.3.0: QR WPA Wi-Fi -> UNVERIFIED");
+
+        // 13. AuditHistoryRules: Baseline, serialize/deserialize roundtrip, and diff
+        java.util.List<AuditHistoryRules.AppRecord> snap1 = Arrays.asList(
+            new AuditHistoryRules.AppRecord("com.safe.one", "برنامه امن", 0, 0),
+            new AuditHistoryRules.AppRecord("com.chat.app", "پیام‌رسان", 1, AuditHistoryRules.FLAG_CAM_MIC_LOC),
+            new AuditHistoryRules.AppRecord("com.old.removed", "قدیمی", 0, 0)
+        );
+        AuditHistoryRules.Diff firstDiff = AuditHistoryRules.diff(Collections.emptyList(), snap1);
+        require(!firstDiff.hasBaseline, "v1.3.0: first audit has no baseline");
+
+        String serialized = AuditHistoryRules.serialize(snap1);
+        java.util.List<AuditHistoryRules.AppRecord> restored = AuditHistoryRules.deserialize(serialized);
+        require(restored.size() == 3 && "پیام‌رسان".equals(restored.get(1).label),
+            "v1.3.0: AuditHistoryRules serialize/deserialize roundtrip");
+
+        java.util.List<AuditHistoryRules.AppRecord> snap2 = Arrays.asList(
+            new AuditHistoryRules.AppRecord("com.safe.one", "برنامه امن", 0, 0),
+            new AuditHistoryRules.AppRecord("com.chat.app", "پیام‌رسان", 2, AuditHistoryRules.FLAG_CAM_MIC_LOC | AuditHistoryRules.FLAG_SMS),
+            new AuditHistoryRules.AppRecord("com.new.spy", "جاسوس جدید", 2, AuditHistoryRules.FLAG_SMS)
+        );
+        AuditHistoryRules.Diff diff2 = AuditHistoryRules.diff(restored, snap2);
+        require(diff2.hasBaseline && diff2.hasAnyChanges() && diff2.hasRiskyChanges(),
+            "v1.3.0: AuditHistoryRules detects risky changes");
+        require(diff2.addedApps.size() == 1 && "com.new.spy".equals(diff2.addedApps.get(0).packageName),
+            "v1.3.0: AuditHistoryRules detects newly added app");
+        require(diff2.escalatedApps.size() == 1 && diff2.escalatedApps.get(0).summaryFa.contains("پیامک"),
+            "v1.3.0: AuditHistoryRules detects newly added SMS permission");
+        require(diff2.removedApps.size() == 1 && "com.old.removed".equals(diff2.removedApps.get(0).packageName),
+            "v1.3.0: AuditHistoryRules detects removed app");
+
+        // 14. OfflineThreatList freshness helpers
+        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        cal.clear();
+        cal.set(2026, java.util.Calendar.DECEMBER, 19, 12, 0, 0);
+        long dec19 = cal.getTimeInMillis();
+        require(OfflineThreatList.daysSinceUpdate("2026-12-19", dec19) == 0,
+            "v1.3.0: freshness same day = 0");
+        require(!OfflineThreatList.isStale("2026-12-07", dec19),
+            "v1.3.0: 12 days old is not stale");
+        require(OfflineThreatList.isStale("2026-10-01", dec19),
+            "v1.3.0: >30 days old is stale");
+        require(OfflineThreatList.freshnessBadgeFa("2026-10-01", dec19).contains("قدیمی"),
+            "v1.3.0: stale freshness badge warns user");
+
+        // 15. QR privacy redaction & operator-safe call forwarding guidance
+        String redWifi = QrPayloadRules.redactSensitivePayload("WIFI:T:WPA;S:MyHome;P:SuperSecret123;;");
+        require(!redWifi.contains("SuperSecret123") && redWifi.contains("MyHome") && redWifi.contains("[پنهان]"),
+            "v1.3.0: QR Wi-Fi password redacted");
+
+        String redUrl = QrPayloadRules.redactSensitivePayload("https://example.ir/login?token=abc999xyz&user=ali&otp=445566");
+        require(!redUrl.contains("abc999xyz") && !redUrl.contains("445566") && !redUrl.contains("user=ali") && redUrl.contains("example[.]ir"),
+            "v1.3.0: QR URL query params and path stripped to safe host only");
+
+        require(!qrUssd.nextStepFa.contains("#002#") && qrUssd.nextStepFa.contains("انتقال تماس"),
+            "v1.3.0: QR USSD guidance uses carrier-safe Call Forwarding settings instead of hardcoded code");
+
+        // 16. Signed .sepr bankcert pinning -> OFFICIAL_CERT_PINNED vs TAMPERED_SIGNING_CERT
+        OfflineThreatList listWithBankPin = new OfflineThreatList(
+            "2026.12.19-test",
+            "2026-12-19",
+            OfflineThreatList.SignatureStatus.SIGNED_UPDATE_VERIFIED,
+            Collections.singletonList(new OfflineThreatList.Indicator(
+                "bankcert", "com.pmb.mobile:" + certA, "Official Mellat cert", "high", "گواهی رسمی ملت"
+            )),
+            7
+        );
+        java.util.List<String> mellatPins = listWithBankPin.pinnedBankCertsFor("com.pmb.mobile");
+        require(mellatPins.size() == 1 && mellatPins.get(0).equals(certA),
+            "v1.3.0: OfflineThreatList parses signed bankcert pin");
+
+        BankAppVerifier.Result pinnedOk = BankAppVerifier.verify(
+            "همراه بانک ملت", "com.pmb.mobile", certA, "CN=Behpardakht", false, "", mellatPins,
+            Set.of(), false, false, false
+        );
+        require(pinnedOk.status == BankAppVerifier.Status.OFFICIAL_CERT_PINNED,
+            "v1.3.0: matching signed bankcert -> OFFICIAL_CERT_PINNED");
+
+        BankAppVerifier.Result pinnedMismatch = BankAppVerifier.verify(
+            "همراه بانک ملت", "com.pmb.mobile", certB, "CN=Attacker", false, "", mellatPins,
+            Set.of(), false, false, false
+        );
+        require(pinnedMismatch.status == BankAppVerifier.Status.TAMPERED_SIGNING_CERT,
+            "v1.3.0: mismatched signed bankcert -> TAMPERED_SIGNING_CERT");
+    }
+
+    private static void testV140P0AndFeatures() throws Exception {
+        // ============================================================
+        // P0.1: End-to-end signed bankcert import, reload, revocation,
+        //       strict fail-closed rejection, multi-signer & rotation
+        // ============================================================
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair testKp = kpg.generateKeyPair();
+        String testPubB64 = Base64.getEncoder().encodeToString(testKp.getPublic().getEncoded());
+
+        OfflineThreatList base = OfflineThreatList.bundledDefault();
+        String cert1 = "1111111111111111111111111111111111111111111111111111111111111111";
+        String cert2 = "2222222222222222222222222222222222222222222222222222222222222222";
+        String certRogue = "9999999999999999999999999999999999999999999999999999999999999999";
+
+        // 1. Valid signed bundle with bankcert (including colons/uppercase normalization)
+        String payloadOk = "version=2026.12.19-test7\nseq=7\ndate=2026-12-19\nschema=2\n"
+            + "bankcert|com.pmb.mobile:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11|high|SyntheticTest|گواهی آزمایشی ملت\n"
+            + "domain|bad-synthetic.example.invalid|high|SyntheticTest|دامنه آزمایشی\n";
+        byte[] signedOk = buildSignedTestBundle(testKp, payloadOk.getBytes(StandardCharsets.UTF_8));
+        SignedRulesVerifier.VerificationResult resImport = SignedRulesVerifier.verifyAndMerge(signedOk, testPubB64, base, base.sequenceNumber);
+        require(resImport.ok && resImport.mergedList != null, "P0.1: valid bankcert bundle accepted");
+        require(resImport.mergedList.bankCertPackageCount() == 1
+            && resImport.mergedList.pinnedBankCertsFor("com.pmb.mobile").contains(cert1),
+            "P0.1: imported bankcert normalized and indexed for exact package");
+        require(resImport.mergedList.matchCertSha256(cert1) == null,
+            "P0.1: trusted bankcert is strictly separated from malicious cert map");
+
+        // 2. Reload after restart using verifyForReload preserves bankcert
+        SignedRulesVerifier.VerificationResult resReload = SignedRulesVerifier.verifyForReload(signedOk, testPubB64, base);
+        require(resReload.ok && resReload.mergedList.pinnedBankCertsFor("com.pmb.mobile").contains(cert1),
+            "P0.1: reload after restart preserves bankcert");
+
+        // 3. Rollback protection: importing seq <= activeSeq fails
+        SignedRulesVerifier.VerificationResult resRollback = SignedRulesVerifier.verifyAndMerge(signedOk, testPubB64, base, 7);
+        require(!resRollback.ok, "P0.1: rollback seq=7 rejected when activeSeq=7");
+
+        // 4. Revocation: revoke_bankcert removes previously pinned bankcert and does not resurrect on merge
+        String payloadRevoke = "version=2026.12.19-test8\nseq=8\ndate=2026-12-19\nschema=2\n"
+            + "revoke_bankcert|com.pmb.mobile:" + cert1 + "|high|SyntheticTest|لغو گواهی قدیمی\n";
+        byte[] signedRevoke = buildSignedTestBundle(testKp, payloadRevoke.getBytes(StandardCharsets.UTF_8));
+        SignedRulesVerifier.VerificationResult resRev = SignedRulesVerifier.verifyAndMerge(signedRevoke, testPubB64, resImport.mergedList, 7);
+        require(resRev.ok && resRev.revokedCount == 1 && resRev.mergedList.pinnedBankCertsFor("com.pmb.mobile").isEmpty(),
+            "P0.1: revoke_bankcert permanently removes revoked reference");
+
+        // 5. Fail-closed validation: unknown type, malformed bankcert, or contradictory cert+bankcert REJECTS ENTIRE bundle
+        String payloadBadType = "version=2026.12.19-bad\nseq=9\ndate=2026-12-19\n"
+            + "weirdtype|foo|high|Test|note\n";
+        require(!SignedRulesVerifier.verifyAndMerge(
+            buildSignedTestBundle(testKp, payloadBadType.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 6).ok,
+            "P0.1: unknown record type rejects entire bundle");
+
+        String payloadBadBank = "version=2026.12.19-bad\nseq=9\ndate=2026-12-19\n"
+            + "bankcert|com.pmb.mobile:not64hex|high|Test|note\n";
+        require(!SignedRulesVerifier.verifyAndMerge(
+            buildSignedTestBundle(testKp, payloadBadBank.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 6).ok,
+            "P0.1: malformed bankcert hex rejects entire bundle");
+
+        String payloadConflict = "version=2026.12.19-bad\nseq=9\ndate=2026-12-19\n"
+            + "cert|" + cert1 + "|high|Test|malicious\n"
+            + "bankcert|com.pmb.mobile:" + cert1 + "|high|Test|trusted\n";
+        require(!SignedRulesVerifier.verifyAndMerge(
+            buildSignedTestBundle(testKp, payloadConflict.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 6).ok,
+            "P0.1: contradictory cert + bankcert rejects entire bundle");
+
+        // 6. BankAppVerifier: exact package only (NO prefix matching!), multi-signer, valid rotation, missing signature
+        BankAppVerifier.Result prefixSpoof = BankAppVerifier.verify(
+            "همراه بانک ملت", "com.pmb.evil.clone", cert1, "CN=Evil", false, "",
+            Collections.singletonList(cert1), Set.of(), false, false, false
+        );
+        require(prefixSpoof.status == BankAppVerifier.Status.IMPERSONATION_FAKE_PACKAGE,
+            "P0.1: package prefix spoofing (com.pmb.evil.clone) rejected as impersonation");
+
+        // Multi-signer with 1 trusted + 1 rogue signer -> TAMPERED_SIGNING_CERT
+        Set<String> multiBad = new HashSet<>(Arrays.asList(cert1, certRogue));
+        BankAppVerifier.SigningEvidence evMultiBad = new BankAppVerifier.SigningEvidence(multiBad, multiBad, "CN=Multi", false, true, true);
+        BankAppVerifier.Result resMultiBad = BankAppVerifier.verifyWithSigningEvidence(
+            "همراه بانک ملت", "com.pmb.mobile", evMultiBad, "", Collections.singletonList(cert1), Set.of(), false, false, false
+        );
+        require(resMultiBad.status == BankAppVerifier.Status.TAMPERED_SIGNING_CERT,
+            "P0.1: multi-signer APK with extra rogue signer rejected");
+
+        // Valid Android API 28+ key rotation (current=cert2, history={cert1, cert2}, pinned=cert1) -> OFFICIAL_CERT_PINNED
+        Set<String> rotHistory = new HashSet<>(Arrays.asList(cert1, cert2));
+        BankAppVerifier.SigningEvidence evRotated = new BankAppVerifier.SigningEvidence(
+            Collections.singleton(cert2), rotHistory, "CN=MellatNew", false, true, true
+        );
+        BankAppVerifier.Result resRotated = BankAppVerifier.verifyWithSigningEvidence(
+            "همراه بانک ملت", "com.pmb.mobile", evRotated, "", Collections.singletonList(cert1), Set.of(), false, false, false
+        );
+        require(resRotated.status == BankAppVerifier.Status.OFFICIAL_CERT_PINNED && resRotated.rotatedSignerAccepted,
+            "P0.1: valid SigningInfo key rotation accepted");
+
+        // Missing/unreadable signature -> VERIFICATION_UNAVAILABLE (never positive!)
+        BankAppVerifier.SigningEvidence evMissing = new BankAppVerifier.SigningEvidence(
+            Collections.<String>emptySet(), Collections.<String>emptySet(), null, false, false, true
+        );
+        BankAppVerifier.Result resMissing = BankAppVerifier.verifyWithSigningEvidence(
+            "همراه بانک ملت", "com.pmb.mobile", evMissing, "", Collections.singletonList(cert1), Set.of(), false, false, false
+        );
+        require(resMissing.status == BankAppVerifier.Status.VERIFICATION_UNAVAILABLE,
+            "P0.1: unreadable signature returns VERIFICATION_UNAVAILABLE, never positive");
+
+        // ============================================================
+        // P0.2: Strict privacy redaction (escaped Wi-Fi semicolons,
+        //       RTL/Persian passwords, URL credentials/queries, VPN keys)
+        // ============================================================
+        String canaryWifiPass = "CANARY_SECRET_987";
+        String escapedWifiQr = "WIFI:T:WPA;S:Home_ایران;P:part1\\;" + canaryWifiPass + "\\:end;H:false;;";
+        QrPayloadRules.QrResult wifiEscRes = QrPayloadRules.analyze(escapedWifiQr, base);
+        String wifiRedacted = QrPayloadRules.redactSensitivePayload(escapedWifiQr);
+        require(!wifiEscRes.safePreviewFa.contains(canaryWifiPass)
+            && !wifiEscRes.explanationFa.contains(canaryWifiPass)
+            && !wifiRedacted.contains(canaryWifiPass)
+            && !wifiRedacted.contains("part1"),
+            "P0.2: Wi-Fi password with escaped semicolon `\\;` NEVER leaks in safePreview, explanation, or redaction");
+
+        String canaryToken = "TOPSECRET_JWT_4421";
+        String urlWithCreds = "https://user:PASS_CANARY@shop.example.invalid/pay/card?token=" + canaryToken + "#frag_CANARY";
+        QrPayloadRules.QrResult urlQrRes = QrPayloadRules.analyze(urlWithCreds, base);
+        require(!urlQrRes.safePreviewFa.contains("PASS_CANARY")
+            && !urlQrRes.safePreviewFa.contains(canaryToken)
+            && !urlQrRes.safePreviewFa.contains("frag_CANARY")
+            && urlQrRes.safePreviewFa.contains("shop[.]example[.]invalid"),
+            "P0.2: URL userinfo, query token, and fragment completely stripped from QR safePreview");
+
+        QrPayloadRules.QrResult smsQr = QrPayloadRules.analyze("smsto:09120001111:SECRET_OTP_88123", base);
+        require(!smsQr.safePreviewFa.contains("SECRET_OTP_88123")
+            && smsQr.payloadType.labelFa.contains("درخواست نوشتن پیامک"),
+            "P0.2 + Section 4: SMS QR hides body secret and uses accurate 'درخواست نوشتن پیامک' wording");
+
+        // ============================================================
+        // Section 3.1: XAPK / APKS Archive classification, Zip Traversal,
+        //              byte-cap boundaries, and cross-member consistency
+        // ============================================================
+        require(ArchiveInspectRules.classifyArchiveEntries(Arrays.asList("AndroidManifest.xml", "classes.dex"))
+            == ArchiveInspectRules.ArchiveKind.SINGLE_APK, "3.1: classify SINGLE_APK");
+        require(ArchiveInspectRules.classifyArchiveEntries(Arrays.asList("manifest.json", "com.demo.app.apk", "config.arm64_v8a.apk"))
+            == ArchiveInspectRules.ArchiveKind.XAPK, "3.1: classify XAPK");
+        require(ArchiveInspectRules.classifyArchiveEntries(Arrays.asList("toc.pb", "splits/base-master.apk", "splits/base-arm64_v8a.apk"))
+            == ArchiveInspectRules.ArchiveKind.APKS, "3.1: classify APKS");
+        require(ArchiveInspectRules.classifyArchiveEntries(Arrays.asList("readme.txt", "photo.jpg"))
+            == ArchiveInspectRules.ArchiveKind.UNKNOWN_OR_INVALID, "3.1: classify non-APK archive as UNKNOWN");
+
+        require(ArchiveInspectRules.isSafeArchiveEntryName("splits/base-master.apk"), "3.1: safe archive path accepted");
+        require(!ArchiveInspectRules.isSafeArchiveEntryName("../evil.apk"), "3.1: Zip Path Traversal `..` rejected");
+        require(!ArchiveInspectRules.isSafeArchiveEntryName("/etc/passwd"), "3.1: absolute archive path rejected");
+        require(!ArchiveInspectRules.isSafeArchiveEntryName("splits\\evil.apk"), "3.1: backslash path rejected");
+
+        // Boundary test: copyStreamCapped on BOTH sides of limit
+        byte[] exact100 = new byte[100];
+        ArchiveInspectRules.CopyResult okCap = ArchiveInspectRules.copyStreamCapped(
+            new java.io.ByteArrayInputStream(exact100), new ByteArrayOutputStream(), 100, 100, new java.util.concurrent.atomic.AtomicBoolean(false)
+        );
+        require(okCap.ok() && okCap.bytesCopied == 100, "3.1: exact boundary (100/100 bytes) passes");
+
+        byte[] over101 = new byte[101];
+        ArchiveInspectRules.CopyResult hitSingle = ArchiveInspectRules.copyStreamCapped(
+            new java.io.ByteArrayInputStream(over101), new ByteArrayOutputStream(), 100, 500, new java.util.concurrent.atomic.AtomicBoolean(false)
+        );
+        require(!hitSingle.ok() && hitSingle.hitSingleCap, "3.1: 101 > 100 single-member cap enforced");
+
+        ArchiveInspectRules.CopyResult cancelledCopy = ArchiveInspectRules.copyStreamCapped(
+            new java.io.ByteArrayInputStream(exact100), new ByteArrayOutputStream(), 500, 500, new java.util.concurrent.atomic.AtomicBoolean(true)
+        );
+        require(!cancelledCopy.ok() && cancelledCopy.cancelled, "3.1: cancellation flag stops streaming immediately");
+
+        // Cross-member consistency: valid variants pass; mismatched signer flags warning
+        java.util.List<ArchiveInspectRules.MemberSummary> validApks = Arrays.asList(
+            new ArchiveInspectRules.MemberSummary("splits/base-master.apk", ArchiveInspectRules.MemberRole.BASE_APK, "com.demo.app", "1.0", cert1, true, null),
+            new ArchiveInspectRules.MemberSummary("splits/base-arm64_v8a.apk", ArchiveInspectRules.MemberRole.SPLIT_APK, "com.demo.app", "1.0", cert1, true, null),
+            new ArchiveInspectRules.MemberSummary("standalones/standalone-armeabi_v7a.apk", ArchiveInspectRules.MemberRole.VARIANT_APK, "com.demo.app", "1.0", cert1, true, null)
+        );
+        ArchiveInspectRules.ArchiveAssessment goodArc = ArchiveInspectRules.summarizeInstallSet(
+            ArchiveInspectRules.ArchiveKind.APKS, validApks, 1, 0, null
+        );
+        require(goodArc.signatureConsistent && goodArc.archiveWarnings.isEmpty() && !goodArc.incomplete,
+            "3.1: valid APKS with base + split + device variant has zero false warnings");
+
+        java.util.List<ArchiveInspectRules.MemberSummary> mismatchedApks = Arrays.asList(
+            new ArchiveInspectRules.MemberSummary("base.apk", ArchiveInspectRules.MemberRole.BASE_APK, "com.demo.app", "1.0", cert1, true, null),
+            new ArchiveInspectRules.MemberSummary("config.arm64_v8a.apk", ArchiveInspectRules.MemberRole.SPLIT_APK, "com.demo.app", "1.0", certRogue, true, null)
+        );
+        ArchiveInspectRules.ArchiveAssessment badArc = ArchiveInspectRules.summarizeInstallSet(
+            ArchiveInspectRules.ArchiveKind.XAPK, mismatchedApks, 1, 1, "عضو رمزدار"
+        );
+        require(!badArc.signatureConsistent && !badArc.archiveWarnings.isEmpty() && badArc.incomplete,
+            "3.1: signer mismatch flagged even when archive scan is incomplete");
+
+        // ============================================================
+        // Section 3.3: Local VPN Config Analyzer (4 formats, zero leaks,
+        //              non-alarmist neutral verdict, unsupported formats)
+        // ============================================================
+        String uuidCanary = "11112222-3333-4444-5555-666677778888";
+        VpnConfigRules.Result vlessSafe = VpnConfigRules.analyze(
+            "vless://" + uuidCanary + "@vpn.example.invalid:443?security=tls&sni=vpn.example.invalid#MyVPN", base
+        );
+        require(vlessSafe.verdict == VpnConfigRules.Verdict.NO_SPECIFIC_SIGN
+            && !vlessSafe.whatWeSawFa.contains(uuidCanary)
+            && vlessSafe.whatWeSawFa.contains("هویت و رفتار سرور بررسی نشده است"),
+            "3.3: clean VLESS -> NO_SPECIFIC_SIGN and UUID never leaked");
+
+        VpnConfigRules.Result vlessInsecure = VpnConfigRules.analyze(
+            "vless://" + uuidCanary + "@198.51.100.10:443?security=tls&allowInsecure=1", base
+        );
+        require(vlessInsecure.verdict == VpnConfigRules.Verdict.HIGH_RISK
+            && !vlessInsecure.whatWeSawFa.contains(uuidCanary),
+            "3.3: VLESS with allowInsecure=1 -> HIGH_RISK and UUID hidden");
+
+        String vmessJson = "{\"v\":\"2\",\"add\":\"node.example.invalid\",\"port\":\"443\",\"id\":\"" + uuidCanary + "\",\"tls\":\"tls\",\"allowInsecure\":true}";
+        String vmessUri = "vmess://" + Base64.getEncoder().encodeToString(vmessJson.getBytes(StandardCharsets.UTF_8));
+        VpnConfigRules.Result vmessRes = VpnConfigRules.analyze(vmessUri, base);
+        require(vmessRes.verdict == VpnConfigRules.Verdict.HIGH_RISK && !vmessRes.whatWeSawFa.contains(uuidCanary),
+            "3.3: VMess with allowInsecure=true -> HIGH_RISK and UUID hidden");
+
+        VpnConfigRules.Result trojanSafe = VpnConfigRules.analyze(
+            "trojan://PASS_CANARY_TROJAN@203.0.113.5:443?security=tls&sni=edge.example.invalid", base
+        );
+        require(trojanSafe.verdict == VpnConfigRules.Verdict.NO_SPECIFIC_SIGN
+            && !trojanSafe.whatWeSawFa.contains("PASS_CANARY_TROJAN"),
+            "3.3: Trojan with raw IP alone is NOT flagged as danger and password hidden");
+
+        String ssCreds = Base64.getEncoder().encodeToString("none:SS_PASS_CANARY".getBytes(StandardCharsets.UTF_8));
+        VpnConfigRules.Result ssWeak = VpnConfigRules.analyze("ss://" + ssCreds + "@node.example.invalid:8388", base);
+        require(ssWeak.verdict == VpnConfigRules.Verdict.HIGH_RISK && !ssWeak.whatWeSawFa.contains("SS_PASS_CANARY"),
+            "3.3: Shadowsocks method=none -> HIGH_RISK and password hidden");
+
+        VpnConfigRules.Result wgUnsupported = VpnConfigRules.analyze("[Interface]\nPrivateKey=SECRET\n[Peer]\nEndpoint=1.2.3.4:51820", base);
+        require(wgUnsupported.verdict == VpnConfigRules.Verdict.UNSUPPORTED_OR_INCOMPLETE
+            && !wgUnsupported.whatWeSawFa.contains("SECRET"),
+            "3.3: WireGuard explicitly reported unsupported without leaking key");
+
+        VpnConfigRules.Result subLink = VpnConfigRules.analyze("https://sub.example.invalid/api/v1/client/subscribe?token=TOK", base);
+        require(subLink.verdict == VpnConfigRules.Verdict.UNSUPPORTED_OR_INCOMPLETE
+            && !subLink.whatWeSawFa.contains("TOK"),
+            "3.3: online subscription URL never fetched and token not echoed");
+
+        // ============================================================
+        // Section 4: Opt-in Minimal History & Weekly Summary
+        // ============================================================
+        long now = 1_800_000_000_000L;
+        long oldExpired = now - (35L * 24L * 60L * 60L * 1000L);
+        String hRaw = CheckHistoryRules.appendAndSerialize("", new CheckHistoryRules.Record(oldExpired, "LINK", "HIGH", "OLD", "BLOCKED", "1.4.0"), now);
+        hRaw = CheckHistoryRules.appendAndSerialize(hRaw, new CheckHistoryRules.Record(now - 3600_000L, "LINK", "HIGH", "APK_LURE", "BLOCKED", "1.4.0"), now);
+        hRaw = CheckHistoryRules.appendAndSerialize(hRaw, new CheckHistoryRules.Record(now - 1800_000L, "QR", "MEDIUM", "WIFI", "REVIEW", "1.4.0"), now);
+        java.util.List<CheckHistoryRules.Record> recs = CheckHistoryRules.deserialize(hRaw, now);
+        require(recs.size() == 2, "Section 4: 35-day expired record auto-pruned, 2 recent kept");
+        CheckHistoryRules.WeeklySummary ws = CheckHistoryRules.buildWeeklySummary(recs, now);
+        require(ws.totalChecks == 2 && ws.highRiskCount == 1 && ws.mediumRiskCount == 1,
+            "Section 4: weekly summary aggregates minimal non-PII records accurately");
+
+        // ============================================================
+        // Section 6: Synthetic Labeled Corpus (Persian/Arabic digits,
+        //            ZWNJ, BiDi, multi-URL, benign vs phishing)
+        // ============================================================
+        String[] benignSamples = new String[]{
+            "سلام مامان ساعت ۷ بیا خونه شام آماده‌ست",
+            "کد رهگیری مرسوله شما از سامانه رسمی https://tracking.post.ir بررسی شد",
+            "ابلاغیه خود را فقط از https://sana.adliran.ir ببینید",
+            "گزارش جلسهٔ هفتگی در تاریخ ۱۴۰۵/۰۹/۲۸ ارسال شد",
+            "صفحه رسمی بانک ملی: https://bmi.ir"
+        };
+        int benignFalsePositives = 0;
+        for (String b : benignSamples) {
+            LinkAnalyzer.Result r = LinkAnalyzer.analyze(b, "", base);
+            if (r.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER) benignFalsePositives++;
+        }
+        require(benignFalsePositives == 0, "Section 6 corpus: 0 false KNOWN_DANGER on benign Persian/ZWNJ/official samples");
+
+        String[] phishingSamples = new String[]{
+            "ابلاغیه ثنا ثبت شد جهت مشاهده کلیک کنید https://sana-adliran.example.invalid/view.apk",
+            "بسته پستی معلق شد هزینه ۲٬۵۰۰ تومان پرداخت کنید https://post-track.example.invalid/pay",
+            "سهام عدالت جدید واریز شد نصب برنامه https://saham.example.invalid/app.mp4.apk",
+            "اخذ یارانه کالابرگ از شماره 09123456789: https://kalabarg-ir.example.invalid/login",
+            "پیامک با اعداد عربی ٤٥٦٧ و دو لینک https://adliran.ir و https://fake-sana.example.invalid/x.apk"
+        };
+        int detectedPhish = 0;
+        for (String ph : phishingSamples) {
+            LinkAnalyzer.Result r = LinkAnalyzer.analyze(ph, "09123456789", base);
+            if (r.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER || r.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS) {
+                detectedPhish++;
+            }
+        }
+        require(detectedPhish == phishingSamples.length, "Section 6 corpus: all 5 synthetic phishing samples detected");
+
+        // Regression lock for SettingsActivity built-in Self-Test synthetic link + clean official link
+        LinkAnalyzer.Result selfTestRes = LinkAnalyzer.analyze(
+            "ابلاغیه فوری ثنا و بسته پستی: https://post-eblagh.example.invalid/sana.apk",
+            "09120000000",
+            base
+        );
+        LinkAnalyzer.Result selfTestClean = LinkAnalyzer.analyze("https://adliran.ir", "", base);
+        require((selfTestRes.verdict == LinkAnalyzer.Verdict.KNOWN_DANGER
+                || selfTestRes.verdict == LinkAnalyzer.Verdict.REVIEW_SIGNS)
+                && !selfTestRes.evidence.isEmpty()
+                && selfTestClean.verdict == LinkAnalyzer.Verdict.UNVERIFIED
+                && selfTestClean.evidence.isEmpty(),
+            "v1.4.0: built-in self-test detects synthetic phishing and keeps official domain clean");
     }
 
     private static boolean hasEvidenceTitle(LinkAnalyzer.Result r, String needle) {

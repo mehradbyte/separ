@@ -19,7 +19,7 @@ import java.util.Set;
 final class SetupStateStore {
     private static final String PREFS = "separ_setup_state";
     private static final String KEY_SCHEMA_VERSION = "schema_version";
-    private static final int CURRENT_SCHEMA_VERSION = 2;
+    private static final int CURRENT_SCHEMA_VERSION = 4;
 
     private static final String KEY_STORES = "selected_stores";
     private static final String KEY_OEM_STORES_SEEDED = "oem_stores_seeded_v1";
@@ -30,6 +30,21 @@ final class SetupStateStore {
     private static final String KEY_ALERTS_ENABLED = "threat_alerts_enabled";
     private static final String KEY_LAST_ALERT_FP = "last_threat_alert_fp";
     private static final String KEY_LAST_ALERT_TS = "last_threat_alert_ts";
+    private static final String KEY_PARENT_MODE = "parent_senior_mode";
+    private static final String KEY_THEME_MODE = "theme_mode"; // 0=auto, 1=light, 2=dark
+    private static final String KEY_LAST_AUDIT_TS = "last_audit_ts";
+    private static final String KEY_LAST_AUDIT_HIGH = "last_audit_high";
+    private static final String KEY_LAST_AUTO_ATTEMPT_TS = "last_auto_attempt_ts";
+    private static final String KEY_LAST_AUTO_SUCCESS_TS = "last_auto_success_ts";
+    private static final String KEY_LAST_AUTO_ERROR = "last_auto_error";
+    private static final String KEY_LAST_JOB_SCHED_ERROR = "last_job_sched_error";
+    private static final String KEY_LAST_RULES_IMPORT_TS = "last_rules_import_ts";
+    private static final String KEY_LAST_RULES_IMPORT_ERR = "last_rules_import_err";
+    private static final String KEY_ONBOARDING_DONE = "onboarding_done_v1";
+    private static final String KEY_HISTORY_ENABLED = "opt_in_history_enabled";
+    private static final String KEY_HISTORY_RAW = "opt_in_history_raw";
+    private static final String KEY_AUDIT_SNAPSHOT = "audit_snapshot_v1";
+    private static final String KEY_BANK_PIN_PREFIX = "bank_cert_pin_";
 
     private final SharedPreferences prefs;
 
@@ -174,6 +189,100 @@ final class SetupStateStore {
     void setFamilyStepDone(String stepKey, boolean done) {
         prefs.edit().putBoolean(KEY_FAMILY_PREFIX + stepKey, done).apply();
     }
+
+    boolean isParentModeEnabled() {
+        return prefs.getBoolean(KEY_PARENT_MODE, false);
+    }
+
+    void setParentModeEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_PARENT_MODE, enabled).apply();
+    }
+
+    /** 0 = Auto (follow system dark mode), 1 = Light, 2 = Dark */
+    int getThemeMode() {
+        return prefs.getInt(KEY_THEME_MODE, 0);
+    }
+
+    void setThemeMode(int mode) {
+        prefs.edit().putInt(KEY_THEME_MODE, Math.max(0, Math.min(2, mode))).apply();
+    }
+
+    long getLastAuditTimestampMs() {
+        return prefs.getLong(KEY_LAST_AUDIT_TS, 0L);
+    }
+
+    int getLastAuditHighCount() {
+        return prefs.getInt(KEY_LAST_AUDIT_HIGH, -1);
+    }
+
+    void saveLastAuditMeta(long timestampMs, int highCount) {
+        prefs.edit()
+            .putLong(KEY_LAST_AUDIT_TS, timestampMs)
+            .putInt(KEY_LAST_AUDIT_HIGH, highCount)
+            .apply();
+    }
+
+    String getAuditSnapshotRaw() {
+        return prefs.getString(KEY_AUDIT_SNAPSHOT, "");
+    }
+
+    void saveAuditSnapshotRaw(String serialized) {
+        prefs.edit().putString(KEY_AUDIT_SNAPSHOT, serialized == null ? "" : serialized).apply();
+    }
+
+    String getPinnedBankCert(String packageName) {
+        if (packageName == null || packageName.isEmpty()) return "";
+        return prefs.getString(KEY_BANK_PIN_PREFIX + packageName, "");
+    }
+
+    void savePinnedBankCert(String packageName, String certSha256) {
+        if (packageName == null || packageName.isEmpty() || certSha256 == null || certSha256.isEmpty()) return;
+        prefs.edit().putString(KEY_BANK_PIN_PREFIX + packageName, certSha256).apply();
+    }
+
+    long getLastAutoAttemptTs() { return prefs.getLong(KEY_LAST_AUTO_ATTEMPT_TS, 0L); }
+    long getLastAutoSuccessTs() { return prefs.getLong(KEY_LAST_AUTO_SUCCESS_TS, 0L); }
+    String getLastAutoError() { return prefs.getString(KEY_LAST_AUTO_ERROR, ""); }
+    String getLastJobScheduleError() { return prefs.getString(KEY_LAST_JOB_SCHED_ERROR, ""); }
+
+    void recordAutoAuditAttempt(long ts) {
+        prefs.edit().putLong(KEY_LAST_AUTO_ATTEMPT_TS, ts).apply();
+    }
+
+    void recordAutoAuditSuccess(long ts) {
+        prefs.edit().putLong(KEY_LAST_AUTO_SUCCESS_TS, ts).putString(KEY_LAST_AUTO_ERROR, "").apply();
+    }
+
+    void recordAutoAuditError(long ts, String errFa) {
+        prefs.edit()
+            .putLong(KEY_LAST_AUTO_ATTEMPT_TS, ts)
+            .putString(KEY_LAST_AUTO_ERROR, errFa == null ? "" : errFa)
+            .apply();
+    }
+
+    void saveLastJobScheduleError(String errFa) {
+        prefs.edit().putString(KEY_LAST_JOB_SCHED_ERROR, errFa == null ? "" : errFa).apply();
+    }
+
+    long getLastRulesImportTs() { return prefs.getLong(KEY_LAST_RULES_IMPORT_TS, 0L); }
+    String getLastRulesImportError() { return prefs.getString(KEY_LAST_RULES_IMPORT_ERR, ""); }
+
+    void saveLastRulesImportSuccess(long ts) {
+        prefs.edit().putLong(KEY_LAST_RULES_IMPORT_TS, ts).putString(KEY_LAST_RULES_IMPORT_ERR, "").apply();
+    }
+
+    void saveLastRulesImportError(String errFa) {
+        prefs.edit().putString(KEY_LAST_RULES_IMPORT_ERR, errFa == null ? "" : errFa).apply();
+    }
+
+    boolean isOnboardingDone() { return prefs.getBoolean(KEY_ONBOARDING_DONE, false); }
+    void setOnboardingDone(boolean done) { prefs.edit().putBoolean(KEY_ONBOARDING_DONE, done).apply(); }
+
+    boolean isHistoryEnabled() { return prefs.getBoolean(KEY_HISTORY_ENABLED, false); }
+    void setHistoryEnabled(boolean enabled) { prefs.edit().putBoolean(KEY_HISTORY_ENABLED, enabled).apply(); }
+    String getHistoryRaw() { return prefs.getString(KEY_HISTORY_RAW, ""); }
+    void saveHistoryRaw(String raw) { prefs.edit().putString(KEY_HISTORY_RAW, raw == null ? "" : raw).apply(); }
+    void clearHistory() { prefs.edit().remove(KEY_HISTORY_RAW).apply(); }
 
     /**
      * Exports local setup state as a compact offline text snippet for clipboard backup.

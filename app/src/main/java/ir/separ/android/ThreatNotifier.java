@@ -24,28 +24,122 @@ import java.util.List;
  */
 final class ThreatNotifier {
 
-    private static final String CHANNEL_ID = "separ_security_alerts";
+    static final String CHANNEL_ID = "separ_security_alerts";
     private static final int NOTIFICATION_ID = 1102;
     private static final long REPEAT_COOLDOWN_MS = 7L * 24L * 60L * 60L * 1000L; // 7 days
 
+    enum NotificationState {
+        READY("فعال و آمادهٔ هشدار (تأییدشده توسط سیستم)"),
+        DISABLED_BY_USER("توسط شما خاموش شده است"),
+        PERMISSION_DENIED("مجوز اعلان اندروید داده نشده است"),
+        APP_NOTIFICATIONS_BLOCKED("اعلان‌های سپر از تنظیمات گوشی بسته است"),
+        CHANNEL_BLOCKED("کانال «هشدارهای امنیتی سپر» در تنظیمات گوشی بی‌صدا یا مسدود است");
+
+        final String labelFa;
+
+        NotificationState(String labelFa) {
+            this.labelFa = labelFa;
+        }
+    }
+
     private ThreatNotifier() {}
 
-    static void scanAndNotifyIfNeeded(Context context) {
+    static void ensureChannelExists(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = (NotificationManager) context.getApplicationContext()
+            .getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            NotificationChannel ch = new NotificationChannel(
+                CHANNEL_ID,
+                "هشدارهای امنیتی سپر",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            ch.setDescription("اعلان فقط در صورت شناسایی برنامهٔ پرریسک یا تهدید جدی روی گوشی");
+            nm.createNotificationChannel(ch);
+        }
+    }
+
+    /**
+     * Checks not only runtime POST_NOTIFICATIONS (API 33+), but also the real system-level
+     * NotificationManager.areNotificationsEnabled() (API 24+) and NotificationChannel importance (API 26+).
+     */
+    static NotificationState diagnose(Context context) {
         Context appCtx = context.getApplicationContext();
         SetupStateStore store = new SetupStateStore(appCtx);
-        if (!store.isThreatAlertsEnabled()) return;
-        if (!hasNotificationPermission(appCtx)) return;
+        if (!store.isThreatAlertsEnabled()) {
+            return NotificationState.DISABLED_BY_USER;
+        }
+        if (!hasNotificationPermission(appCtx)) {
+            return NotificationState.PERMISSION_DENIED;
+        }
+        NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null && Build.VERSION.SDK_INT >= 24 && !nm.areNotificationsEnabled()) {
+            return NotificationState.APP_NOTIFICATIONS_BLOCKED;
+        }
+        if (nm != null && Build.VERSION.SDK_INT >= 26) {
+            ensureChannelExists(appCtx);
+            NotificationChannel ch = nm.getNotificationChannel(CHANNEL_ID);
+            if (ch != null && ch.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                return NotificationState.CHANNEL_BLOCKED;
+            }
+        }
+        return NotificationState.READY;
+    }
 
-        DeviceAudit.Scan report = DeviceAudit.scan(appCtx, false);
+    static boolean isEffectivelyReady(Context context) {
+        return diagnose(context) == NotificationState.READY;
+    }
+
+    static Intent buildNotificationSettingsIntent(Context context) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            ensureChannelExists(context);
+            Intent intent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+            return intent;
+        }
+        Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(android.net.Uri.fromParts("package", context.getPackageName(), null));
+        return intent;
+    }
+
+    static final class BackgroundScanOutcome {
+        final boolean completedCleanly;
+        final String errorFa;
+
+        BackgroundScanOutcome(boolean completedCleanly, String errorFa) {
+            this.completedCleanly = completedCleanly;
+            this.errorFa = errorFa;
+        }
+    }
+
+    static void scanAndNotifyIfNeeded(Context context) {
+        scanAndNotifyWithOutcome(context);
+    }
+
+    static BackgroundScanOutcome scanAndNotifyWithOutcome(Context context) {
+        Context appCtx = context.getApplicationContext();
+        SetupStateStore store = new SetupStateStore(appCtx);
+        NotificationState state = diagnose(appCtx);
+        if (state != NotificationState.READY) {
+            return new BackgroundScanOutcome(false, state.labelFa);
+        }
+
+        DeviceAudit.Scan report = DeviceAudit.scan(appCtx, false, false);
+        if (report == null) {
+            return new BackgroundScanOutcome(false, "نتیجهٔ بررسی پس‌زمینه در دسترس نبود.");
+        }
         String fingerprint = buildThreatFingerprint(report);
         long now = System.currentTimeMillis();
 
         if (fingerprint.isEmpty()) {
-            // Device is clean: clear stale fingerprint silently so any future threat alerts immediately
             if (!store.getLastThreatAlertFingerprint().isEmpty()) {
                 store.saveThreatAlertState("", 0L);
             }
-            return;
+            return new BackgroundScanOutcome(
+                report.errorCount == 0,
+                report.errorCount == 0 ? "" : "برخی بسته‌ها در اسکن پس‌زمینه قابل خواندن نبودند."
+            );
         }
 
         boolean shouldNotify = DeviceIntegrityRules.shouldSendThreatNotification(
@@ -55,10 +149,42 @@ final class ThreatNotifier {
             now,
             REPEAT_COOLDOWN_MS
         );
-        if (!shouldNotify) return;
+        if (shouldNotify) {
+            postAlertNotification(appCtx, report);
+            store.saveThreatAlertState(fingerprint, now);
+        }
+        return new BackgroundScanOutcome(
+            report.errorCount == 0,
+            report.errorCount == 0 ? "" : "برخی بسته‌ها در اسکن پس‌زمینه قابل خواندن نبودند."
+        );
+    }
 
-        postAlertNotification(appCtx, report);
-        store.saveThreatAlertState(fingerprint, now);
+    /**
+     * Posts a clearly labeled self-test notification without modifying real alert state or scan timestamps.
+     */
+    @SuppressWarnings("deprecation")
+    static boolean postSelfTestNotification(Context context) {
+        Context appCtx = context.getApplicationContext();
+        if (diagnose(appCtx) != NotificationState.READY) return false;
+        NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return false;
+        ensureChannelExists(appCtx);
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+            ? new Notification.Builder(appCtx, CHANNEL_ID)
+            : new Notification.Builder(appCtx);
+        builder.setSmallIcon(R.drawable.ic_shield_lock)
+            .setContentTitle("🧪 اعلان آزمایشی سپر (خودآزمایی)")
+            .setContentText("این یک اعلان آزمایشی بی‌خطر است؛ کانال هشدار سپر به‌درستی کار می‌کند.")
+            .setAutoCancel(true);
+        if (Build.VERSION.SDK_INT < 26) {
+            builder.setPriority(Notification.PRIORITY_HIGH);
+        }
+        try {
+            nm.notify(NOTIFICATION_ID + 1, builder.build());
+            return true;
+        } catch (SecurityException ignored) {
+            return false;
+        }
     }
 
     /**

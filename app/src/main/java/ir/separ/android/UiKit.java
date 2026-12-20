@@ -24,30 +24,33 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Flagship modern, warm, ultra-lightweight RTL UI system for Separ ("سپر") v1.0.0.
+ * Modern, ultra-lightweight RTL UI system for Separ ("سپر") v1.3.0.
  * Pure native Android SDK (API 23–35), bundled Vazirmatn fonts, VectorDrawables,
- * GradientDrawables, RippleDrawables, and clean elevation — zero external UI libraries.
+ * Petroleum-Teal/White/Coral-Red palette, Auto Dark Mode, and Senior font scaling.
  */
 final class UiKit {
-    static final int INK = Color.rgb(15, 39, 35);
-    static final int MUTED = Color.rgb(82, 106, 100);
-    static final int SURFACE = Color.rgb(243, 247, 245);
-    static final int GREEN = Color.rgb(10, 102, 84);
-    static final int GREEN_LIGHT = Color.rgb(16, 150, 120);
-    static final int GREEN_MINT = Color.rgb(52, 211, 153);
-    static final int GREEN_SOFT = Color.rgb(220, 245, 236);
-    static final int AMBER = Color.rgb(161, 80, 10);
-    static final int AMBER_BRIGHT = Color.rgb(251, 191, 36);
-    static final int AMBER_SOFT = Color.rgb(254, 243, 224);
-    static final int RED = Color.rgb(185, 28, 28);
-    static final int RED_SOFT = Color.rgb(254, 232, 232);
-    static final int BLUE = Color.rgb(2, 132, 199);
-    static final int BLUE_SOFT = Color.rgb(224, 242, 254);
-    static final int INDIGO_SOFT = Color.rgb(224, 231, 255);
-    static final int SLATE = Color.rgb(51, 65, 85);
-    static final int SLATE_SOFT = Color.rgb(233, 240, 242);
-    static final int BORDER = Color.rgb(222, 232, 228);
-    static final int HAIRLINE = Color.rgb(232, 239, 236);
+    static int INK = Color.rgb(15, 39, 41);
+    static int MUTED = Color.rgb(82, 106, 105);
+    static int SURFACE = Color.rgb(244, 248, 247);
+    static int CARD = Color.WHITE;
+    static int GREEN = Color.rgb(11, 93, 86);
+    static int GREEN_LIGHT = Color.rgb(16, 140, 126);
+    static int GREEN_MINT = Color.rgb(52, 211, 153);
+    static int GREEN_SOFT = Color.rgb(214, 242, 236);
+    static int AMBER = Color.rgb(161, 80, 10);
+    static int AMBER_BRIGHT = Color.rgb(251, 191, 36);
+    static int AMBER_SOFT = Color.rgb(254, 243, 224);
+    static int RED = Color.rgb(198, 40, 40);
+    static int RED_SOFT = Color.rgb(253, 235, 235);
+    static int BLUE = Color.rgb(2, 132, 199);
+    static int BLUE_SOFT = Color.rgb(224, 242, 254);
+    static int INDIGO_SOFT = Color.rgb(224, 231, 255);
+    static int SLATE = Color.rgb(51, 65, 85);
+    static int SLATE_SOFT = Color.rgb(233, 240, 242);
+    static int BORDER = Color.rgb(221, 233, 230);
+    static int HAIRLINE = Color.rgb(231, 240, 238);
+    static boolean DARK_ACTIVE = false;
+    static boolean SENIOR_SCALE = false;
 
     static final String SUPPORT_TELEGRAM_USERNAME = "SeparSupport_bot";
 
@@ -55,6 +58,84 @@ final class UiKit {
     private static Typeface vazirBold;
 
     private UiKit() {}
+
+    static boolean resolveDarkMode(Activity activity) {
+        int pref = new SetupStateStore(activity).getThemeMode();
+        if (pref == 1) return false;
+        if (pref == 2) return true;
+        int nightFlags = activity.getResources().getConfiguration().uiMode
+            & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return nightFlags == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    @SuppressWarnings("deprecation")
+    static void applyTheme(Activity activity) {
+        boolean dark = resolveDarkMode(activity);
+        DARK_ACTIVE = dark;
+        SENIOR_SCALE = new SetupStateStore(activity).isParentModeEnabled();
+        if (dark) {
+            INK = Color.rgb(235, 245, 243);
+            MUTED = Color.rgb(154, 180, 177);
+            SURFACE = Color.rgb(13, 24, 25);
+            CARD = Color.rgb(21, 37, 39);
+            GREEN = Color.rgb(20, 150, 136);
+            GREEN_LIGHT = Color.rgb(45, 212, 191);
+            GREEN_MINT = Color.rgb(94, 234, 212);
+            GREEN_SOFT = Color.rgb(18, 54, 50);
+            AMBER = Color.rgb(251, 191, 36);
+            AMBER_BRIGHT = Color.rgb(252, 211, 77);
+            AMBER_SOFT = Color.rgb(50, 37, 16);
+            RED = Color.rgb(248, 113, 113);
+            RED_SOFT = Color.rgb(56, 24, 26);
+            BLUE = Color.rgb(56, 189, 248);
+            BLUE_SOFT = Color.rgb(18, 43, 59);
+            INDIGO_SOFT = Color.rgb(30, 37, 64);
+            SLATE = Color.rgb(203, 213, 225);
+            SLATE_SOFT = Color.rgb(26, 44, 46);
+            BORDER = Color.rgb(37, 62, 65);
+            HAIRLINE = Color.rgb(32, 54, 57);
+        } else {
+            INK = Color.rgb(15, 39, 41);
+            MUTED = Color.rgb(82, 106, 105);
+            SURFACE = Color.rgb(244, 248, 247);
+            CARD = Color.WHITE;
+            GREEN = Color.rgb(11, 93, 86);
+            GREEN_LIGHT = Color.rgb(16, 140, 126);
+            GREEN_MINT = Color.rgb(52, 211, 153);
+            GREEN_SOFT = Color.rgb(214, 242, 236);
+            AMBER = Color.rgb(161, 80, 10);
+            AMBER_BRIGHT = Color.rgb(251, 191, 36);
+            AMBER_SOFT = Color.rgb(254, 243, 224);
+            RED = Color.rgb(198, 40, 40);
+            RED_SOFT = Color.rgb(253, 235, 235);
+            BLUE = Color.rgb(2, 132, 199);
+            BLUE_SOFT = Color.rgb(224, 242, 254);
+            INDIGO_SOFT = Color.rgb(224, 231, 255);
+            SLATE = Color.rgb(51, 65, 85);
+            SLATE_SOFT = Color.rgb(233, 240, 242);
+            BORDER = Color.rgb(221, 233, 230);
+            HAIRLINE = Color.rgb(231, 240, 238);
+        }
+        try {
+            android.view.Window window = activity.getWindow();
+            if (window != null) {
+                window.setStatusBarColor(SURFACE);
+                window.setNavigationBarColor(SURFACE);
+                View decor = window.getDecorView();
+                if (decor != null) {
+                    int flags = decor.getSystemUiVisibility();
+                    if (dark) {
+                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    } else {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    }
+                    decor.setSystemUiVisibility(flags);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Non-critical window tinting
+        }
+    }
 
     static Typeface font(Activity activity, boolean bold) {
         try {
@@ -140,6 +221,7 @@ final class UiKit {
     }
 
     static LinearLayout attachScrollRoot(Activity activity) {
+        applyTheme(activity);
         ScrollView scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(SURFACE);
@@ -188,7 +270,7 @@ final class UiKit {
         backPill.setOrientation(LinearLayout.HORIZONTAL);
         backPill.setGravity(Gravity.CENTER_VERTICAL);
         backPill.setPadding(dp(activity, 10), dp(activity, 8), dp(activity, 12), dp(activity, 8));
-        backPill.setBackground(ripple(activity, Color.WHITE, Color.argb(30, 10, 102, 84), 99, BORDER, 1));
+        backPill.setBackground(ripple(activity, CARD, Color.argb(30, 11, 93, 86), 99, BORDER, 1));
         backPill.setElevation(dp(activity, 1));
         backPill.setClickable(true);
         backPill.setFocusable(true);
@@ -314,7 +396,7 @@ final class UiKit {
     ) {
         LinearLayout tile = column(activity);
         tile.setPadding(dp(activity, 14), dp(activity, 16), dp(activity, 14), dp(activity, 14));
-        tile.setBackground(ripple(activity, Color.WHITE, Color.argb(26, 10, 102, 84), 20, BORDER, 1));
+        tile.setBackground(ripple(activity, CARD, Color.argb(26, 11, 93, 86), 20, BORDER, 1));
         tile.setElevation(dp(activity, 2));
         tile.setClickable(true);
         tile.setFocusable(true);
@@ -359,7 +441,7 @@ final class UiKit {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 14), dp(activity, 14), dp(activity, 14), dp(activity, 14));
-        row.setBackground(ripple(activity, Color.WHITE, Color.argb(24, 10, 102, 84), 14, Color.TRANSPARENT, 0));
+        row.setBackground(ripple(activity, CARD, Color.argb(24, 11, 93, 86), 14, Color.TRANSPARENT, 0));
         row.setClickable(true);
         row.setFocusable(true);
         row.setOnClickListener(v -> {
@@ -443,7 +525,7 @@ final class UiKit {
     }
 
     static LinearLayout card(Activity activity) {
-        return card(activity, Color.WHITE);
+        return card(activity, CARD);
     }
 
     static LinearLayout card(Activity activity, int backgroundColor) {
@@ -460,7 +542,7 @@ final class UiKit {
     static LinearLayout groupedCard(Activity activity) {
         LinearLayout view = column(activity);
         view.setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 4));
-        view.setBackground(shape(activity, Color.WHITE, 20, BORDER, 1));
+        view.setBackground(shape(activity, CARD, 20, BORDER, 1));
         view.setElevation(dp(activity, 2));
         return view;
     }
@@ -487,7 +569,7 @@ final class UiKit {
     static TextView text(Activity activity, String value, int sizeSp, int color, boolean bold) {
         TextView view = new TextView(activity);
         view.setText(value);
-        view.setTextSize(sizeSp);
+        view.setTextSize(SENIOR_SCALE ? sizeSp + 2 : sizeSp);
         view.setTextColor(color);
         view.setLineSpacing(dp(activity, 4), 1f);
         view.setTypeface(font(activity, bold));
@@ -514,8 +596,30 @@ final class UiKit {
         Button view = baseButton(activity, title, 14);
         view.setTextColor(INK);
         view.setTypeface(font(activity, true));
-        view.setBackground(ripple(activity, Color.WHITE, Color.argb(28, 10, 102, 84), 14, BORDER, 1));
+        view.setBackground(ripple(activity, CARD, Color.argb(28, 11, 93, 86), 14, BORDER, 1));
         return view;
+    }
+
+    static Button softDangerButton(Activity activity, String title) {
+        Button view = baseButton(activity, title, 15);
+        view.setTextColor(RED);
+        view.setTypeface(font(activity, true));
+        view.setBackground(ripple(activity, RED_SOFT, Color.argb(40, 198, 40, 40), 16, Color.argb(90, 198, 40, 40), 1));
+        return view;
+    }
+
+    static Button heroPillButton(Activity activity, String title) {
+        Button view = baseButton(activity, title, 16);
+        view.setMinHeight(dp(activity, 52));
+        view.setTextColor(Color.rgb(11, 93, 86));
+        view.setTypeface(font(activity, true));
+        view.setBackground(ripple(activity, Color.WHITE, Color.argb(35, 11, 93, 86), 16, Color.TRANSPARENT, 0));
+        view.setElevation(dp(activity, 2));
+        return view;
+    }
+
+    static Drawable ripplePublic(Activity activity, int fillColor, int rippleColor, int radiusDp, int strokeColor, int strokeDp) {
+        return ripple(activity, fillColor, rippleColor, radiusDp, strokeColor, strokeDp);
     }
 
     static Button dangerButton(Activity activity, String title) {

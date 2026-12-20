@@ -12,8 +12,8 @@ android {
         // while newer Android (API 26–35) automatically unlocks full modern capabilities.
         minSdk 23
         targetSdk 35
-        versionCode 25
-        versionName '1.2.3'
+        versionCode 27
+        versionName '1.4.0'
     }
 
     buildFeatures {
@@ -58,8 +58,9 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
-            shrinkResources false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (System.getenv('SEPAR_KEYSTORE_PATH')) {
                 signingConfig signingConfigs.release
             }
@@ -70,4 +71,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // Pure-Java QR code decoding (R8 strips all non-QR codecs; zero Android permissions)
+    implementation 'com.google.zxing:core:3.5.3'
 }

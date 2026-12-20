@@ -323,6 +323,39 @@ public final class AuditRules {
         boolean vpnServiceDeclared,
         boolean nfcHceDeclared
     ) {
+        return assess(
+            granted, accessibilityActive, deviceAdminActive, overlayDeclared, installerDeclared,
+            hiddenLauncherIcon, suspiciousNameChars, separImpersonation, chromeImpersonation,
+            knownMalwareMatch, knownMalwareDetail, suspiciousPackerOrTampering,
+            notificationListenerActive, notificationListenerDeclared,
+            systemAppImpersonation, accessibilityDeclared,
+            phishingWebApk, vpnServiceDeclared, nfcHceDeclared,
+            null
+        );
+    }
+
+    public static Assessment assess(
+        Set<String> granted,
+        boolean accessibilityActive,
+        boolean deviceAdminActive,
+        boolean overlayDeclared,
+        boolean installerDeclared,
+        boolean hiddenLauncherIcon,
+        boolean suspiciousNameChars,
+        boolean separImpersonation,
+        boolean chromeImpersonation,
+        boolean knownMalwareMatch,
+        String knownMalwareDetail,
+        boolean suspiciousPackerOrTampering,
+        boolean notificationListenerActive,
+        boolean notificationListenerDeclared,
+        boolean systemAppImpersonation,
+        boolean accessibilityDeclared,
+        boolean phishingWebApk,
+        boolean vpnServiceDeclared,
+        boolean nfcHceDeclared,
+        BankAppVerifier.Result bankVerification
+    ) {
         Set<String> safeGranted = granted == null ? Collections.<String>emptySet() : granted;
         List<String> observed = new ArrayList<>();
         List<String> checks = new ArrayList<>();
@@ -395,6 +428,11 @@ public final class AuditRules {
             observed.add("سرویس VPN محلی در کنار دسترسی پیامک/دسترس‌پذیری (ترفند بدافزارهای جدید برای قطع کردن محافظت امنیتی و Play Protect)");
         }
 
+        boolean bankAlert = bankVerification != null && bankVerification.status.isHighRisk;
+        if (bankAlert && bankVerification.detailFa != null) {
+            observed.add(bankVerification.status.labelFa + ": " + bankVerification.detailFa);
+        }
+
         if (overlayDeclared) {
             checks.add("نمایش روی برنامه‌ها در اطلاعات نصب برنامه اعلام شده");
         }
@@ -420,6 +458,7 @@ public final class AuditRules {
         boolean stealthPriority = (hiddenLauncherIcon || suspiciousNameChars)
             && (sms || accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive || callControl || media || mic || location);
         boolean priority = knownMalwareMatch
+            || bankAlert
             || separImpersonation
             || chromeImpersonation
             || systemAppImpersonation
@@ -434,6 +473,8 @@ public final class AuditRules {
         String reason = null;
         if (knownMalwareMatch) {
             reason = "این برنامه با شناسه بسته یا گواهی امضای بدافزار بانکی شناخته‌شده تطابق دارد؛ هرچه سریع‌تر آن را حذف کن.";
+        } else if (bankAlert) {
+            reason = bankVerification.detailFa != null ? bankVerification.detailFa : bankVerification.status.labelFa;
         } else if (separImpersonation) {
             reason = "این برنامه خودش را به‌جای «سپر» جا زده اما نسخهٔ رسمی نیست (شناسهٔ بستهٔ غیررسمی).";
         } else if (chromeImpersonation) {
@@ -484,7 +525,8 @@ public final class AuditRules {
             calls || callControl || contacts,
             accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive || notificationListenerDeclared,
             camera || mic || location,
-            media
+            media,
+            bankAlert
         );
     }
 
@@ -502,6 +544,7 @@ public final class AuditRules {
         public final boolean hasAccessibilityOrAdmin;
         public final boolean hasCameraMicLocation;
         public final boolean hasMedia;
+        public final boolean hasBankAlert;
 
         public Assessment(
             int tier,
@@ -514,6 +557,21 @@ public final class AuditRules {
             boolean hasCameraMicLocation,
             boolean hasMedia
         ) {
+            this(tier, observed, checks, reason, hasSms, hasCallsOrContacts, hasAccessibilityOrAdmin, hasCameraMicLocation, hasMedia, false);
+        }
+
+        public Assessment(
+            int tier,
+            List<String> observed,
+            List<String> checks,
+            String reason,
+            boolean hasSms,
+            boolean hasCallsOrContacts,
+            boolean hasAccessibilityOrAdmin,
+            boolean hasCameraMicLocation,
+            boolean hasMedia,
+            boolean hasBankAlert
+        ) {
             this.tier = tier;
             this.observed = Collections.unmodifiableList(new ArrayList<>(observed));
             this.checks = Collections.unmodifiableList(new ArrayList<>(checks));
@@ -523,6 +581,7 @@ public final class AuditRules {
             this.hasAccessibilityOrAdmin = hasAccessibilityOrAdmin;
             this.hasCameraMicLocation = hasCameraMicLocation;
             this.hasMedia = hasMedia;
+            this.hasBankAlert = hasBankAlert;
         }
     }
 }
