@@ -22,7 +22,7 @@ public final class ScamExamplesActivity extends Activity {
             root,
             UiKit.text(
                 this,
-                "کلاهبردارها هر روز بهانه و آدرس سایت را عوض می‌کنند، اما روش اصلی‌شان تقریباً همیشه یکی از این ۴ حالت است:",
+                "کلاهبردارها هر روز بهانه و آدرس سایت را عوض می‌کنند، اما روش اصلی‌شان تقریباً همیشه یکی از این ۵ حالت است:",
                 14,
                 UiKit.MUTED,
                 false
@@ -76,6 +76,16 @@ public final class ScamExamplesActivity extends Activity {
             6
         );
         UiKit.add(this, root, c4, 12);
+
+        // Example 5: Dec 2026 MALVORA lures + Off-Mode SMS exfiltration
+        addExampleCard(
+            root,
+            "۵. موج جدید آذر/دی ۱۴۰۵: آگهی ترحیم، مدارک گم‌شده، قبض گاز و سرقت پیامک بدون اینترنت!",
+            "بدافزارهای فارسی جدید (مثل Velora و Zirex) با بهانه‌های عاطفی یا اداری مثل «آگهی ترحیم / اعلامیه دفن»، «مدارک گم‌شده»، «کارنامه ماهانه»، «قبض گاز»، «خدمات شاد» یا «رفع فیلتری روبیکا» پخش می‌شوند. حتی اگر اینترنت یا وای‌فای را خاموش کنی، در حالت Off-Mode پیامک رمز پویا را با SMS معمولی برای هکر می‌فرستند — پس در خطر حتماً «حالت هواپیما» را روشن کن! (منبع: MALVORA / Webamooz)",
+            "امتحان این نمونه با سپر",
+            "آگهی ترحیم و اعلامیه دفن منتشر شد، فایل را از این لینک ببینید: https://tarhim-demo.example.invalid/app.apk",
+            null
+        );
 
         Button back = UiKit.secondaryButton(this, "بازگشت به صفحهٔ اصلی");
         back.setOnClickListener(v -> finish());

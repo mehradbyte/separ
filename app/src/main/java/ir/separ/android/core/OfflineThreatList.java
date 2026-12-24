@@ -225,8 +225,8 @@ public final class OfflineThreatList {
     }
 
     /**
-     * Default bundled offline list for v1.3.0 (sequenceNumber = 6).
-     * Contains only publicly documented phishing/banking-trojan indicators with explicit sources.
+     * Default bundled offline list for v1.5.0 (sequenceNumber = 7).
+     * Combines Separ field intelligence with the sanitized MALVORA / Webamooz feed (CC BY 4.0).
      */
     public static OfflineThreatList bundledDefault() {
         List<Indicator> items = new ArrayList<>();
@@ -342,12 +342,13 @@ public final class OfflineThreatList {
             "high",
             "فایل بدافزار دراپر شناخته‌شده (دارای رمزنگاری جعلی ZIP و فایل مخفی assets/payload.apk)."
         ));
+        MalvoraThreatFeed.appendIndicators(items);
         return new OfflineThreatList(
-            "2026.12.19-v6",
-            "2026-12-19",
+            "2026.12.24-v7",
+            "2026-12-24",
             SignatureStatus.BUNDLED_IN_APK,
             items,
-            6
+            7
         );
     }
 }

@@ -206,6 +206,35 @@ public final class AuditRules {
         return false;
     }
 
+    /**
+     * Detects non-system apps cloaking themselves as popular Velora/Zirex `changeicon` targets
+     * (YouTube, Telegram, Google, Samsung) under unofficial package names.
+     */
+    public static boolean isPopularAppCloaking(String rawLabel, String packageName) {
+        if (rawLabel == null || packageName == null) return false;
+        String cleaned = cleanLabelForMatch(rawLabel);
+        if (cleaned.isEmpty()) return false;
+        String pkg = packageName.trim().toLowerCase(java.util.Locale.ROOT);
+        if (cleaned.equals("youtube") || cleaned.equals("یوتیوب")) {
+            return !"com.google.android.youtube".equals(pkg)
+                && !pkg.startsWith("com.google.android.apps.youtube.");
+        }
+        if (cleaned.equals("telegram") || cleaned.equals("تلگرام")) {
+            return !"org.telegram.messenger".equals(pkg)
+                && !"org.telegram.messenger.web".equals(pkg)
+                && !"org.telegram.plus".equals(pkg)
+                && !"org.thunderdog.challegram".equals(pkg);
+        }
+        if (cleaned.equals("google") || cleaned.equals("گوگل")) {
+            return !"com.google.android.googlequicksearchbox".equals(pkg)
+                && !pkg.startsWith("com.google.android.");
+        }
+        if (cleaned.equals("samsung") || cleaned.equals("سامسونگ") || cleaned.equals("samsung members")) {
+            return !pkg.startsWith("com.samsung.") && !pkg.startsWith("com.sec.");
+        }
+        return false;
+    }
+
     private static String cleanLabelForMatch(String rawLabel) {
         return rawLabel
             .replace('\u064A', '\u06CC')
@@ -356,6 +385,45 @@ public final class AuditRules {
         boolean nfcHceDeclared,
         BankAppVerifier.Result bankVerification
     ) {
+        return assess(
+            granted, accessibilityActive, deviceAdminActive, overlayDeclared, installerDeclared,
+            hiddenLauncherIcon, suspiciousNameChars, separImpersonation, chromeImpersonation,
+            knownMalwareMatch, knownMalwareDetail, suspiciousPackerOrTampering,
+            notificationListenerActive, notificationListenerDeclared,
+            systemAppImpersonation, accessibilityDeclared,
+            phishingWebApk, vpnServiceDeclared, nfcHceDeclared,
+            bankVerification,
+            false, false, false, null, false
+        );
+    }
+
+    public static Assessment assess(
+        Set<String> granted,
+        boolean accessibilityActive,
+        boolean deviceAdminActive,
+        boolean overlayDeclared,
+        boolean installerDeclared,
+        boolean hiddenLauncherIcon,
+        boolean suspiciousNameChars,
+        boolean separImpersonation,
+        boolean chromeImpersonation,
+        boolean knownMalwareMatch,
+        String knownMalwareDetail,
+        boolean suspiciousPackerOrTampering,
+        boolean notificationListenerActive,
+        boolean notificationListenerDeclared,
+        boolean systemAppImpersonation,
+        boolean accessibilityDeclared,
+        boolean phishingWebApk,
+        boolean vpnServiceDeclared,
+        boolean nfcHceDeclared,
+        BankAppVerifier.Result bankVerification,
+        boolean popularAppCloak,
+        boolean syncAdapterPersistence,
+        boolean multiLauncherAliasCloak,
+        String structuralMalwareDetail,
+        boolean reviewOnlyPackerCue
+    ) {
         Set<String> safeGranted = granted == null ? Collections.<String>emptySet() : granted;
         List<String> observed = new ArrayList<>();
         List<String> checks = new ArrayList<>();
@@ -419,7 +487,23 @@ public final class AuditRules {
             observed.add("هشدار WebAPK جعلی: این آیکون یک برنامهٔ واقعی نیست؛ یک سایت تحت وب است که به اسم سرویس بانکی/دولتی روی صفحهٔ اصلی نصب شده و ممکن است صفحهٔ فیشینگ باشد!");
         }
         if (suspiciousPackerOrTampering) {
-            observed.add("ساختار فایل نصبی این برنامه دارای نشانهٔ پکر بدافزار، فایل مخفی با پسوند جعلی (دراپر) یا دستکاری ضدآنالیز ZIP است.");
+            observed.add(
+                structuralMalwareDetail != null && !structuralMalwareDetail.isEmpty()
+                    ? structuralMalwareDetail
+                    : "ساختار فایل نصبی این برنامه دارای نشانهٔ پکر بدافزار، فایل مخفی با پسوند جعلی (دراپر) یا دستکاری ضدآنالیز ZIP است."
+            );
+        }
+        if (popularAppCloak) {
+            observed.add("هشدار استتار آیکون: این برنامه نام یک اپ مشهور (YouTube، Telegram، Google یا Samsung) را روی خود گذاشته اما شناسه بستهٔ رسمی آن نیست (تکنیک changeicon در Velora/Zirex)!");
+        }
+        if (syncAdapterPersistence && (sms || accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive)) {
+            observed.add("سرویس ماندگاری پس‌زمینه (SyncAdapter/AccountAuthenticator) در کنار دسترسی پیامک یا دسترس‌پذیری (تکنیک ماندگاری Zirex / دولت‌یار)");
+        }
+        if (multiLauncherAliasCloak && (sms || accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive)) {
+            observed.add("تعریف چندین آیکون لانچر هم‌زمان (تکنیک تغییر آیکون برای پنهان‌کاری در Velora/Zirex)");
+        }
+        if (reviewOnlyPackerCue) {
+            checks.add("ساختار پکر/فشرده‌سازی یا دارایی رمزنگاری‌شده در APK دیده شد (به‌تنهایی قطعی نیست؛ همراه با دسترسی حساس پرخطر است)");
         }
         if (nfc && nfcHceDeclared) {
             observed.add("دسترسی NFC همراه با سرویس شبیه‌سازی کارت (HCE — قابل سوءاستفاده در حملات NFC Relay مثل NGate)");
@@ -457,13 +541,27 @@ public final class AuditRules {
             && (sms || accessibilityActive || accessibilityDeclared || callControl || overlayDeclared || hiddenLauncherIcon);
         boolean stealthPriority = (hiddenLauncherIcon || suspiciousNameChars)
             && (sms || accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive || callControl || media || mic || location);
+        boolean hasSensitiveForPackerOrCloak = sms || accessibilityActive || accessibilityDeclared
+            || deviceAdminActive || notificationListenerActive || overlayDeclared || installerDeclared;
+        boolean popularCloakPriority = popularAppCloak
+            && (hasSensitiveForPackerOrCloak || hiddenLauncherIcon || multiLauncherAliasCloak
+                || suspiciousPackerOrTampering || reviewOnlyPackerCue);
+        boolean syncAdapterPriority = syncAdapterPersistence
+            && (sms || accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive);
+        boolean multiAliasPriority = multiLauncherAliasCloak
+            && (sms || accessibilityActive || accessibilityDeclared || deviceAdminActive || notificationListenerActive);
+        boolean packerWithSensitivePriority = reviewOnlyPackerCue && hasSensitiveForPackerOrCloak;
         boolean priority = knownMalwareMatch
             || bankAlert
             || separImpersonation
             || chromeImpersonation
             || systemAppImpersonation
+            || popularCloakPriority
             || phishingWebApk
             || suspiciousPackerOrTampering
+            || packerWithSensitivePriority
+            || syncAdapterPriority
+            || multiAliasPriority
             || classicPriority
             || spywareComboPriority
             || vpnBlindingPriority
@@ -483,8 +581,18 @@ public final class AuditRules {
             reason = "این برنامه غیرسیستمی خودش را به‌جای برنامهٔ سیستمی (گوگل پلی، تنظیمات یا آپدیت سیستم) جا زده است.";
         } else if (phishingWebApk) {
             reason = "این آیکون یک وب‌اپلیکیشن (WebAPK) تحت مرورگر است که به نام سرویس بانکی/دولتی/صرافی روی صفحه نصب شده — روش جدید فیشینگ بدون فایل APK.";
+        } else if (popularCloakPriority) {
+            reason = "برنامه با نام یک اپ مشهور (YouTube/Telegram/Google/Samsung) استتار کرده و هم‌زمان دسترسی حساس یا رفتار پنهان‌کاری دارد (تکنیک Velora/Zirex).";
         } else if (suspiciousPackerOrTampering) {
-            reason = "فایل این برنامه دارای دستکاری ضدآنالیز ZIP، پیلود مخفی با پسوند جعلی (دراپر) یا ساختار پکر بدافزار بانکی است.";
+            reason = structuralMalwareDetail != null && !structuralMalwareDetail.isEmpty()
+                ? structuralMalwareDetail
+                : "فایل این برنامه دارای دستکاری ضدآنالیز ZIP، پیلود مخفی با پسوند جعلی (دراپر) یا ساختار پکر بدافزار بانکی است.";
+        } else if (packerWithSensitivePriority) {
+            reason = "ساختار پکر یا فایل رمزنگاری‌شده در کنار دسترسی حساس (پیامک، دسترس‌پذیری، مدیریت دستگاه، Overlay یا نصب برنامه) دیده شد.";
+        } else if (syncAdapterPriority) {
+            reason = "ترکیب سرویس ماندگاری SyncAdapter/AccountAuthenticator با دسترسی پیامک یا دسترس‌پذیری دیده شد (تکنیک Zirex / دولت‌یار).";
+        } else if (multiAliasPriority) {
+            reason = "چندین آیکون لانچر هم‌زمان در کنار دسترسی حساس تعریف شده (تکنیک تغییر آیکون Velora/Zirex).";
         } else if (sms && accessibilityActive && deviceAdminActive) {
             reason = "پیامک، دسترس‌پذیری و مدیریت دستگاه هم‌زمان ثبت شده‌اند.";
         } else if (sms && (accessibilityActive || accessibilityDeclared)) {

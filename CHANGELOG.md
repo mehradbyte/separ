@@ -1,5 +1,50 @@
 # CHANGELOG — سپر (Separ)
 
+## [1.5.0] (`versionCode 28`) — 2026-12-24 *(فقط کانال رسمی `direct`)*
+
+> منبع شاخص‌ها و الگوریتم‌های مهندسی معکوس‌شده: **MALVORA / Webamooz** — https://malvora.webamooz.com (لایسانس داده‌ها `CC BY 4.0`، کد `MIT`).
+
+### آزمایشگاه شبیه‌سازی تهاجمی ایزوله و بستن ۱۶ حفرهٔ کشف‌شده (Pass 1 + Pass 2)
+- ایجاد و گسترش `tests/MalvoraAdversarialLab.java` (۲۶ سناریوی مصنوعی بی‌خطر روی دامنهٔ RFC-2606 `example.invalid` + ۱۱ تلهٔ سالم و ضد-فرار):
+  - **مبنای `v1.4.0` (قبل از اصلاح، ۱۸ حملهٔ دور اول):** `0/18` شناسایی کامل · `18/18` ازدست‌رفته · `0/6` هشدار کاذب.
+  - **نتیجهٔ نهایی `v1.5.0` (Pass 1 + Pass 2 + اصلاحات تست گوشی واقعی):** **`26/26` شناسایی کامل · `0/26` ازدست‌رفته · `11/11` نمونهٔ سالم/ضد-فرار بدون هشدار کاذب (`0/11` خطای کاذب)**.
+- **رفع باگ واقعی کشف‌شده حین تست آزمایشگاه:** کلید IV الگوریتم `AES-256-CTR` در رمزگشای Velora (۱۶ بایت / ۳۲ کاراکتر هگز) به اشتباه به `VerifiedServices.hexToBytes` (ویژهٔ SHA-256 ۶۴کاراکتری) پاس داده می‌شد و `null` برمی‌گشت؛ با `decodeHexBytes` محلی در `ApkStructureRules` برطرف شد و در تست `A01` تأیید شد.
+
+### ادغام کامل یافته‌های MALVORA (Pass 1 + Pass 2 · ۱۰۰٪ آفلاین، صفر مجوز جدید)
+- **فهرست تهدیدات آفلاین ارتقایافته (`MalvoraThreatFeed` + `OfflineThreatList` · `2026.12.24-v7`, `seq=7`):**
+  - جهش از ۱۶ شاخص به **۱۸۰ دامنه مخرب** (بدون دامنه‌های اشتراکی مثل `github.io`/`trycloudflare.com` و بدون دامنه‌های رسمی ایران)، **۳۸ شناسهٔ بستهٔ تکراری بیلدرها** (افزودن `com.mad.api`، `com.marmolak`، `com.nexo.pwqvt7lar6m` و `com.temptation.lydia` از توضیحات `indicators.csv`؛ بدون `fox.com`)، **۱۶۲ هش SHA-256 بدافزار بانکی**، **۲۶ شناسهٔ پروژهٔ Firebase مخرب** (شامل `mrherodot-cd996`)، **۷ شمارهٔ عددی FCM/Firebase**، **۱۳ آدرس IPv4 سرور C2**، **۳ شناسهٔ ربات تلگرام سرقت اطلاعات** و **۲۴ کیف‌پول TRON/TON کلاهبرداری**.
+- **رمزگشایی آفلاین کانفیگ Velora/Vision (`AES-256-CTR`) روی گوشی:** رمزگشایی مستقیم `assets/dd.txt`، `assets/ddv.txt` و `assets/data.txt` (حتی روی ورودی‌های DEFLATED با پرچم رمزنگاری جعلی) و نمایش غیرقابل‌کلیک سرور اصلی و سرور جایگزین VPN.
+- **خوانندهٔ ZIP ضد-فریب (`RandomAccessFile` + `Inflater(true)`) و سخت‌سازی Pass 2 در `ApkStructureRules` و `ApkInspectActivity`:**
+  - Fallback به خواندن خام Central Directory در `ApkInspectActivity` و بازنویسی اسکنر هش اجزای داخلی با `scanInternalKnownMalwareComponentsRaw` (مقاوم در برابر بیت رمزنگاری جعلی).
+  - **اسکن Multidex (`classes*.dex` تا ۱۲ فایل، سقف ۵۱۲ KB):** بستن حفرهٔ پنهان کردن کد مخرب در `classes2.dex` و اصلاح خطای کاذب اندازه‌گیری `stub DEX` با جمع زدن حجم کل فایل‌های `classes*.dex`.
+  - **تشخیص کتابخانه‌های بومی جعلی `.so` (`lib/*/*.so` فاقد هدر ELF):** کشف DEX/APK/XOR یا پیلود رمزنگاری‌شدهٔ پنهان‌شده پشت پسوند `.so`.
+  - **تشخیص دراپر `.apk`/`.dex` در هر مسیر داخل APK** (و `.jar` داخل `assets/` یا `res/raw/`).
+  - کشف `zip_overlap_trick`، `SignatureKiller` (`assets/origin.apk`)، `xor_dex` تک‌بایتی، `libnova*.so` و کتابخانه‌های پکر شناخته‌شده (با حذف `libpairip*` سالم گوگل‌پلی) + سیگنال `dynamic_loading + anti_analysis` در سطح بررسی‌محور (`hasReviewOnlyPackerCue()` بدون هشدار کاذب روی اپ‌های سالم بانکی یا پک‌شده مثل الگوی `Delfan`).
+- **اسکن `resources.arsc` برای ۲۶ پروژهٔ Firebase + ۷ شمارهٔ عددی FCM:** تطبیق دقیق `1:<num>:android:` یا تطبیق مرزی در بافت Firebase برای دور زدن پکرهای DEX.
+- **پوشش کامل هر ۷ قاعدهٔ استاتیک `malvora.yar` + ۳ ربات تلگرام سرقت:** `Velora/Vision`، `Zirex` (دولت‌یار)، `funytun`، `Lebeka` (B4A)، `CatX`، `Spider RAT` و قاعدهٔ عمومی **`MALVORA_Persian_SMS_stealer_generic`** (`api.telegram.org/bot` + `SMS_RECEIVED`/`RECEIVE_SMS` + طعمهٔ فارسی UTF-8).
+- **ارتقای `AuditRules`، `DeviceAudit` و `ApkInspectActivity`:** کشف استتار آیکون `changeicon` (`YouTube`, `Telegram`, `Google`, `Samsung`) در برچسب اپ و نام Activityها، تشخیص چندین آیکون لانچر هم‌زمان (`>= 3`) و ترکیب ماندگاری `SyncAdapter`/`AccountAuthenticator` با دسترسی پیامک یا دسترس‌پذیری.
+- **ارتقای `LinkAnalyzer`، `VpnConfigRules`، `QrPayloadRules`، `VerifiedServices`، `ScamExamplesActivity` و `EmergencyHelpActivity`:**
+  - افزودن TLDهای `.space`, `.lol`, `.cyou`, `.forum`, `.lifestyle`, `.food`, `.yachts`, `.yt`, `.cc`, `.skin`, `.lat`, `.help` (و پشتیبانی از `.tr`, `.ca`, `.my`, `.ro`, `.st` در الگو)، هاست‌های رایگان `edgeone.dev` و `freehost.io`، و مسیرهای `/Received.php`, `/GetSettings`, `/Gateway`, `/data/*/rat/*/`, `/recive.php`, `/file2.php`, `/botup/`, `/s/form.php`, `/mehr/rat.html`, `/iran_khoodro/`, `/seepah/`, `/ports/`, `/cmd_router`, `/dm.txt`.
+  - حذف نویسه‌های نامرئی در `parseUrl` تا لینک‌های Velora دارای ZWSP (مثل `mcir.yt/g\u200B/app.apk`) کامل تحلیل شوند.
+  - شناسایی ۱۳ آدرس IPv4 مخرب C2 در `LinkAnalyzer` و `VpnConfigRules`.
+  - تشخیص پیامک‌های سرقت آفلاین Velora (`ꜰ:` / `ꜱ:`) و فرمان‌های پیامکی کنترل از راه دور (`vpndomain` / `offmodeoff` / `banksms`).
+  - افزودن طعمه‌های موج آذر/دی ۱۴۰۵ (آگهی ترحیم، اعلامیه دفن، مجلس ختم، مدارک گم‌شده، کارنامه ماهانه، کارت پستال، مداحی، رفع فیلتری روبیکا، خدمات شاد، قبض گاز ملی، استخدامی) همراه با کارت پنجم آموزشی تعاملی در `ScamExamplesActivity`.
+  - افزودن ۲۴ کیف‌پول TRON/TON مخرب در لینک و QR، و دامنه‌های رسمی `bitpin.ir`، `tetherland.com`، `excoino.com` و **`baambank.ir`** (بانک ملی بام).
+  - ارتقای هشدار «اقدام فوری» به **حالت هواپیما (Airplane Mode)**، بررسی پیامک‌های ارسالی (`Sent`) و امن‌سازی صرافی‌ها و کیف‌پول‌های رمزارز.
+- **ابزار تولید خودکار فید هفتگی (`tools/malvora_to_sepr.py`):** تبدیل آخرین CSVهای MALVORA به فایل خام طرحوارهٔ `schema=2` (با محافظت `baambank.ir`، فیلتر ضد-خطای‌کاذب و بدون ذخیرهٔ کلید خصوصی) برای امضای رسمی `.sepr`.
+
+### اصلاحات کشف‌شده در تست زنده روی گوشی اندروید ۱۵ (`TECNO LI6` · کاهش قرمزهای کاذب از ۲۶ به ۵)
+- تأیید هدر جادویی واقعی پروفایل‌های ART (`pro\0` / `prm\0`) در `hasBenignFileMagic` و استثنا کردن `assets/juspay/*.jsa` (رفع هشدار کاذب روی `Bazaar`، `MAX`، `Divar`، `Mi Store`، `RuStore`، `Bit24` و `Happ`؛ در تست `B11` فایل جعلی `.prof` فاقد هدر `pro\0` همچنان شکار می‌شود).
+- عدم ارتقای بی‌قیدوشرط `assets/audience_network/classes.dex` (`Glow Hockey`) و `assets/chimera-modules/*.apk` (`Google Play Games`) در اپ‌های کامل بدون نشانهٔ مشکوک (`dexSize >= 1 MB`).
+- محدود کردن بررسی `isSystemAppImpersonation` و کاراکتر مخفی نام Activity در `DeviceAudit` به `LAUNCHER` Activityها (رفع هشدار کاذب روی `ADM`، `Busuu`، `CamScanner`، `Cisco`، `Google Play Games`، `RAR` و `Reddit`؛ بدون تضعیف شکار `chrome`/`separ`/`popular` aliases غیرفعال).
+- شفاف‌سازی پیام `buildForensicHighlightFa()` با نام دقیق فایل در گیر افتاده (مانند `assets/c` روی `com.isc.bsinew`)، استریم ۱۶ کیلوبایتی `Inflater(true)` و fast-path شصت‌وچهار بایتی برای هدر ELF.
+
+### خروجی رسمی نسخهٔ `1.5.0` (فقط کانال `direct`)
+- `Separ-v1.5.0-direct-release.apk` (`ir.separ.android` · کد `28`): **`362,540` بایت (`354.04 KiB`)** — افزایش فقط **`+32,176` بایت (`+31.42 KiB`)** نسبت به `v1.4.0-direct` (`330,364` بایت).
+- `SHA-256`: `d4b6503ef1c0531af190812d8fe8785de5b2b081ec1e0deee5958064ef0d4253`
+
+---
+
 ## [1.4.0] (`versionCode 27`) — 2026-12-19
 
 ### اصلاحات حیاتی (P0)

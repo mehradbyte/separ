@@ -190,6 +190,22 @@ public final class QrPayloadRules {
             );
         }
 
+        // 4b. Known scammer TRON / TON crypto wallet inside QR (MALVORA / Webamooz)
+        String scamWallet = MalvoraThreatFeed.matchCryptoWallet(payload);
+        if (scamWallet != null) {
+            String chain = scamWallet.substring(0, scamWallet.indexOf(':'));
+            return new QrResult(
+                PayloadType.PLAIN_TEXT,
+                "آدرس کیف پول رمزارز (" + chain + ") — تطبیق با فهرست کلاهبرداری MALVORA (آدرس کامل برای امنیت پنهان شد)",
+                LinkAnalyzer.Verdict.KNOWN_DANGER,
+                "هشدار: این QR متعلق به کیف پول مشکوک/کلاهبرداری است!",
+                "این آدرس کیف پول در فهرست عمومی MALVORA / Webamooz به‌عنوان آدرس مرتبط با فروش پنل بدافزار یا کلاهبرداری بانکی ثبت شده است.",
+                "هیچ رمزارزی به این آدرس واریز نکن و از پرداخت صرف‌نظر کن.",
+                null,
+                null
+            );
+        }
+
         // 5. URL or text containing URL / Persian phishing cues -> full LinkAnalyzer + strictly redacted preview
         boolean looksLikeUrl = lower.startsWith("http://") || lower.startsWith("https://")
             || lower.startsWith("www.") || payload.contains("://") || payload.matches(".*\\.[a-z]{2,10}(/.*)?");

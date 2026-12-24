@@ -1,65 +1,97 @@
-# TEST_RESULTS — نتایج آزمون‌ها و وضعیت پذیرش نسخهٔ `1.4.0` (`versionCode 27`)
+# TEST_RESULTS — نتایج آزمون‌ها و وضعیت پذیرش نسخهٔ `1.5.0` (`versionCode 28`)
 
-تاریخ آخرین اجرا: `2026-12-20`  
+تاریخ آخرین اجرا: `2026-12-24`  
 محیط ساخت: Windows x86_64 · JDK `17.0.21.1+2` · Gradle `8.11.1` · Android SDK `compileSdk 35` · Build-Tools `35.0.0`  
-دستگاه واقعی آزمایش‌شده از طریق ADB: **TECNO LI6 (`TECNO POVA 6 Neo`) · Android `15` (`API 35`) · `1080×2460` (`440 dpi`)**
+وضعیت دستگاه واقعی اندروید (`adb devices`): **`115662548N000329` (`TECNO LI6`, Android 15 / API 35) — تست کامل زنده اجرا شد.**  
+وضعیت مجازی‌سازی سخت‌افزاری میزبان برای Emulator: **`VirtualizationFirmwareEnabled = False`** (و بدون `emulator` / `system-images` در SDK). بنابراین آزمایشگاه تهاجمی به‌صورت **۱۰۰٪ ایزوله، امن و آفلاین در جاوای خالص (`tests/MalvoraAdversarialLab.java`)** اجرا شده و هیچ بدافزار واقعی روی سیستم کاربر اجرا نشده است.
 
-> **اصل شفافیت:** نتایج آزمون‌های واحد جاوا (JVM) و نتایج اجرای واقعی روی گوشی اندروید ۱۵ به‌طور مجزا ثبت شده‌اند. هیچ موردی که روی دستگاه اجرا نشده باشد `PASS` گزارش نشده است.
+> **اصل شفافیت:** نتایج JVM، آزمایشگاه شبیه‌سازی تهاجمی، بیلد رسمی و تست واقعی روی گوشی `TECNO LI6` (اندروید ۱۵) همگی با مدرک واقعی تفکیک و ثبت شده‌اند.
 
 ---
 
-## ۱. آزمون‌های خودکار اجراشده روی JVM و ابزارهای رسمی بیلد
+## ۱. آزمون‌های خودکار اجراشده روی JVM و ابزارهای رسمی بیلد (`v1.5.0`)
 
 | آزمون | دستور / ابزار | نتیجه | مدرک / جزئیات |
 |---|---|---|---|
-| کامپایل هسته با سخت‌گیری کامل | `javac -encoding UTF-8 -Xlint:all` | **PASS** | ۰ خطا، ۰ هشدار در تمام کلاس‌های `ir.separ.android.core.*` و `SeparCoreTests.java` |
-| مجموعهٔ تست واحد و رگرسیون هسته | `java ir.separ.android.core.SeparCoreTests` | **PASS** | **۳۰۴ از ۳۰۴ تست پاس شد** (شامل P0.1، P0.2، XAPK/APKS، ۴ قالب VPN، تاریخچهٔ حداقلی، مجموعه دقت فارسی و قفل رگرسیون Self-Test) |
-| ساخت Release امضاشده (هر دو کانال) | `gradle assembleDirectRelease assemblePlayRelease` | **PASS** | بیلد موفق با R8 minify + shrinkResources در ۲۲ ثانیه |
-| Android Lint هر دو کانال | `gradle lintVitalDirectRelease lintVitalPlayRelease` | **PASS** | بدون خطای Vital Lint در هر دو کانال |
-| بررسی مجوزهای Manifest خروجی | `aapt2 dump permissions` | **PASS** | `direct`: فقط `QUERY_ALL_PACKAGES`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED` · `play`: فقط `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED` (بدون `INTERNET`, `SMS`, `CAMERA`, `STORAGE`, `VPN`, `ACCESSIBILITY`, `OVERLAY`, `PHONE_STATE`) |
-| بررسی امضای APK | `apksigner verify --print-certs` | **PASS** | هر دو APK با v1+v2 معتبر تأیید شدند · Signer SHA-256: `342abf24a80b81b55574d103250db0313f2846429bb486f131c07bb6220764aa` (RSA 4096) |
+| کامپایل هسته + تست‌ها + آزمایشگاه تهاجمی | `javac -encoding UTF-8 -Xlint:all` | **PASS** | ۰ خطا، ۰ هشدار در تمام کلاس‌های `core.*`، `SeparCoreTests.java` و `MalvoraAdversarialLab.java` |
+| مجموعهٔ تست واحد و رگرسیون هسته | `java ir.separ.android.core.SeparCoreTests` | **PASS** | **۳۱۵ از ۳۱۵ تست پاس شد** (شامل تمام تست‌های P0 و قفل رگرسیون Pass 1 + Pass 2 MALVORA) |
+| آزمایشگاه تهاجمی — مبنای `v1.4.0` (قبل، ۱۸ حملهٔ دور اول) | `MalvoraAdversarialLab --mode baseline` | **0/18 شناسایی** | `attacks_detected=0/18`, `attacks_missed=18/18`, `benign_ok=6/6`, `false_positives=0/6` *(در `A01` پرچم `fakeEnc` گرفته شد ولی کانفیگ DEFLATED رمزگشایی نشد)* |
+| آزمایشگاه تهاجمی — نسخهٔ `v1.5.0` (Pass 1 + Pass 2 + اصلاحات QA واقعی) | `MalvoraAdversarialLab --mode verify` | **PASS (26/26 + 11/11)** | **`attacks_detected=26/26`, `attacks_missed=0/26`, `benign_ok=11/11`, `false_positives=0/11`** |
+| ابزار تولید آپدیت هفتگی | `tools/malvora_to_sepr.py` | **PASS** | تولید `376` رکورد تمیز (`180` دامنه، `34` بسته، `162` هش APK، `47,029` بایت) با محافظت `baambank.ir` *(تأیید رمزنگاری `SEPR_PAYLOAD_VERIFY=PASS` در Pass 1)* |
+| ساخت Release امضاشده (`direct` فقط) | `gradle assembleDirectRelease` | **PASS** | بیلد موفق با R8 minify + shrinkResources در ۲۰ ثانیه |
+| Android Lint کانال `direct` | `gradle lintVitalDirectRelease` | **PASS** | بدون خطای Vital Lint |
+| بررسی مجوزهای Manifest خروجی | `aapt2 dump permissions` | **PASS** | فقط `QUERY_ALL_PACKAGES`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED` (بدون `INTERNET`, `SMS`, `CAMERA`, `STORAGE`, `VPN`, `ACCESSIBILITY`, `OVERLAY`, `PHONE_STATE`) |
+| بررسی امضای APK | `apksigner verify --verbose --print-certs` | **PASS** | معتبر (`v1=true`, `v2=true`, `v3=true`) · Signer SHA-256: `342abf24a80b81b55574d103250db0313f2846429bb486f131c07bb6220764aa` (RSA 4096) |
 
 ---
 
-## ۲. ثبت خروجی‌های نهایی APK (ردیف R14)
+## ۲. فایل خروجی رسمی نسخهٔ `1.5.0` (فقط کانال `direct`)
 
-| کانال | شناسه بسته | نسخه / کد | اندازهٔ دقیق | تغییر نسبت به `1.3.0-direct` (`305,839 B`) | فایل SHA-256 |
+| فایل | شناسه بسته | نسخه / کد | حجم دقیق | اختلاف با `1.4.0-direct` (`330,364 B`) | SHA-256 |
 |---|---|---|---|---|---|
-| **Direct** | `ir.separ.android` | `1.4.0` / `27` | **۳۳۰٬۳۶۴ بایت** (`322.62 KiB`) | `+24,525 B` | `5eb80e5491210e4e45458706be21a7a1a255200f3c2f7c3d46663ac8f3cb8e91` |
-| **Play** | `ir.separ.android.play` | `1.4.0-play` / `27` | **۳۳۱٬۵۹۶ بایت** (`323.82 KiB`) | `+25,757 B` | `0437639dcffc14bd8936e727ddf497b3642385cb08629dc047efe7da13b4a32a` |
+| `Separ-v1.5.0-direct-release.apk` | `ir.separ.android` | `1.5.0` / `28` | **۳۶۲٬۵۴۰ بایت** (`354.04 KiB`) | `+32,176 B` (`+31.42 KiB`) | `d4b6503ef1c0531af190812d8fe8785de5b2b081ec1e0deee5958064ef0d4253` |
 
 ---
 
-## ۳. ایرادهای واقعی کشف و اصلاح‌شده حین تست روی گوشی اندروید ۱۵
+## ۳. کارنامهٔ دقیق آزمایشگاه تهاجمی (`v1.4.0` در برابر `v1.5.0`)
 
-اجرای واقعی روی **TECNO POVA 6 Neo (Android 15)** سه ایراد واقعی را آشکار کرد که بلافاصله اصلاح، دوباره بیلد و قفل رگرسیون شدند:
-1. **از بین رفتن نتیجهٔ بررسی هنگام چرخش صفحه در `LinkCheckActivity` (`R10`):** به‌دلیل محدودسازی `handleIncomingIntent` به `savedInstanceState == null` برای جلوگیری از خواندن تکراری کلیپ‌بورد، نتیجهٔ فعلی در چرخش صفحه پاک می‌شد. با افزودن `onSaveInstanceState` / بازیابی محلی بدون لمس کلیپ‌بورد اصلاح شد و در تست مجدد افقی (`landscape`) روی دستگاه با موفقیت تأیید شد (**PASS**).
-2. **گزارش «ناموفق» نادرست در خط اول خودآزمایی `SettingsActivity.runSelfTest()` (`R13`):** خودآزمایی از نمونهٔ مصنوعی `example.invalid` انتظار `KNOWN_DANGER` داشت، در حالی‌که `LinkAnalyzer` برای قواعد رفتاری بدون ورودی دیتابیس، صادقانه `REVIEW_SIGNS` برمی‌گرداند. اصلاح شد تا هم تشخیص نمونهٔ فیشینگ مصنوعی و هم تمیز ماندن دامنهٔ رسمی `adliran.ir` بررسی شود و در تست شمارهٔ ۳۰۴ `SeparCoreTests` قفل شد.
-3. **جهت‌چینی BiDi پاراگراف کارت ۶ (`DNS خصوصی`) در `FamilySetupActivity`:** شروع جمله با حروف لاتین `DNS` باعث جهت‌چینی چپ‌به‌راست پاراگراف در اندروید ۱۵ می‌شد؛ با افزودن `\u200F` (RLM) اصلاح شد.
-
----
-
-## ۴. ماتریس آزمون پذیرش (R01 تا R14) — شامل نتایج واقعی اندروید ۱۵
-
-| شناسه | آزمون | وضعیت JVM / ایستا | وضعیت روی دستگاه واقعی (`TECNO LI6 · API 35`) | مدرک و جزئیات |
+| شناسه | تکنیک شبیه‌سازی‌شده (منبع: MALVORA / Webamooz) | مبنای `v1.4.0` | `v1.5.0` | مدرک کلیدی در `v1.5.0` |
 |---|---|---|---|---|
-| **R01** | نصب تمیز و اجرای بدون اینترنت با رد اعلان | N/A | **PASS (API 35)** | `pm clear` + `pm revoke POST_NOTIFICATIONS` ← اجرای `OnboardingActivity` (729ms)، بررسی نمونهٔ آموزشی `example.invalid`، ورود به صفحهٔ اصلی بدون کرش و صفر خطای `AndroidRuntime`. |
-| **R02** | ارتقا از `1.2.3` و `1.3.0` + مهاجرت job | کد بررسی شد | **PASS (API 35)** | ارتقای `1.2.3-direct` ← `1.4.0-direct` و `1.3.0-play` ← `1.4.0-play` با `adb install -r` موفق؛ `dumpsys jobscheduler` تأیید کرد `JOB_ID=7021` از حالت بدون `PERSISTED` در `1.2.3` به `PERSISTED` در `1.4.0` مهاجرت کرد و با `successful_finish` اجرا شد. |
-| **R03** | ری‌استارت کامل، محدودیت باتری و تأخیر job | کد بررسی شد | **PARTIAL / NOT RUN (Reboot)** | ثبت `PERSISTED` در `dumpsys jobscheduler` تأیید شد؛ ری‌استارت فیزیکی گوشی شخصی کاربر انجام نشد (در انتظار تست ری‌استارت). |
-| **R04** | بستن اعلان سراسری یا کانال | کد بررسی شد | **PASS (API 35)** | با رد `POST_NOTIFICATIONS`، کارت «🛡️ وضعیت حفاظت گوشی» و تنظیمات دقیقاً هشدار قرمز `مجوز اعلان اندروید داده نشده است` + دکمهٔ «اصلاح اعلان‌ها» را نمایش دادند؛ پس از اعطا، وضعیت به سبز `آمادهٔ هشدار` و کانال `separ_security_alerts` (`importance=4`) تأیید شد. |
-| **R05** | import معتبر، خراب، قدیمی، لغو مرجع، reload | **PASS (JVM)** | **NOT RUN (SAF UI)** | مسیر `SignedRulesVerifier` و `verifyForReload` در ۳۰۴ تست پاس شد؛ انتخاب دستی فایل `.sepr` از SAF روی گوشی هنوز نیاز به تست تعاملی دارد. |
-| **R06** | اصالت بانکی در اسکن فایل و اپ نصب‌شده | **PASS (JVM)** | **PASS (اسکن گوشی) / PARTIAL (فایل)** | `PermissionsAuditActivity` واقعی کل گوشی را در `4436ms` بررسی کرد (`492` بسته قابل‌مشاهده، `154` بررسی‌شده، `338` سیستمی ردشده، صفر کرش). انتخاب دستی فایل APK بانکی از SAF هنوز باقی است. |
-| **R07** | QR، متن، VPN، اشتراک و TTS بدون افشای حساس | **PASS (JVM)** | **PARTIAL (API 35)** | رفتار `OfflineTtsHelper` روی دستگاه تأیید شد (`🔇 صدای فارسی آفلاین نصب نیست` بدون استفاده از صدای ابری) و صفر نشت در `logcat`. تست انتخاب دستی تصویر QR از SAF و تایپ تعاملی در `VpnConfigActivity` روی گوشی هنوز نیاز به اجرای دستی دارد. |
-| **R08** | ورودی خالی، لغو انتخاب فایل، نبود صدای محلی | کد بررسی شد | **PASS (API 35)** | نبود صدای فارسی محلی با غیرفعال‌سازی تمیز دکمه و بازگشت بدون کرش در تمام مسیرها و خطای ایمن خواندن URI غیرمجاز روی اندروید ۱۵ تأیید شد. |
-| **R09** | اسکن ناقص گوشی و XAPK/APKS، لغو، پاک‌سازی موقت | **PASS (JVM)** | **PARTIAL (API 35)** | آمار پوشش کامل گوشی تأیید شد و بررسی خطای خواندن ایمن فایل غیرمجاز بدون کرش انجام شد؛ انتخاب دستی فایل‌های `XAPK`/`APKS` از SAF روی گوشی (به‌دلیل محدودیت grant URI از shell در اندروید ۱۵) نیاز به یک بار تست دستی کاربر دارد. |
-| **R10** | ویجت، Quick Settings، Share، `PROCESS_TEXT` و چرخش | کد بررسی شد | **PASS (Share/PROCESS_TEXT/Rotation)** | `ACTION_SEND` (136ms)، `ACTION_PROCESS_TEXT` (91ms) و چرخش صفحه به افقی با حفظ کامل کارت نتیجه بدون کرش و بدون بازخوانی کلیپ‌بورد تأیید شدند. افزودن دستی ویجت/Quick Tile روی لانچر باقی است. |
-| **R11** | Private DNS (API 23/26 و 28+) و ۴ قالب VPN | **PASS (JVM برای VPN)** | **PASS (Private DNS API 35) / NOT RUN (API 23–27)** | کارت ۶ «راهنمای DNS خصوصی (اختیاری)» در `FamilySetupActivity` روی API 35 بررسی و BiDi آن اصلاح شد؛ آزمون روی اندروید ۶ تا ۸ (API 23–27) و تست تعاملی ۴ قالب در `VpnConfigActivity` باقی است. |
-| **R12** | TalkBack، فونت ۲۰۰٪، تم تیره، عرض ۳۲۰dp، حالت والدین | کد بررسی شد | **PASS (Dark/200%/320dp/Parent) / NOT RUN (TalkBack)** | حالت تاریک، فونت ۲۰۰٪ هم‌زمان با عرض `320dp` (`wm density 540`) و «حالت پدر و مادر» (`سپر (حالت ساده)` با ۳ دکمه بزرگ و بدون تنظیمات فنی) روی اندروید ۱۵ با اسکرین‌شات واقعی بدون هم‌پوشانی/بریدگی تأیید شدند. تست صوتی TalkBack باقی است. |
-| **R13** | خودآزمایی، تاریخچهٔ حداقلی و حذف فوری | **PASS (JVM)** | **PASS (API 35)** | خودآزمایی اجرا شد (اعلان آزمایشی ارسال شد، آمار واقعی تغییر نکرد، باگ خط اول کشف و اصلاح و در تست ۳۰۴ قفل شد). تاریخچهٔ حداقلی به‌طور پیش‌فرض خاموش تأیید شد. |
-| **R14** | APK نهایی به تفکیک کانال | **PASS** | **PASS (تأیید رسمی با `aapt2` و `apksigner`)** | هر دو کانال با شناسه، نسخه ۲۷، گواهی رسمی، اندازه و SHA-256 نهایی ثبت و تأیید شدند و نسخهٔ `direct` با موفقیت روی گوشی نصب شد. |
+| `A01` | کانفیگ Velora `dd.txt`/`ddv.txt` رمز‌شده (`AES-256-CTR` + `DEFLATED` + `fakeEnc`) | MISSED *(بدون رمزگشایی)* | **DETECTED** | `c2=c2[.]example[.]invalid, vpnC2=vpn-c2[.]example[.]invalid` |
+| `A02` | هم‌پوشانی هدرهای ZIP (`zip_overlap_trick`) | MISSED | **DETECTED** | `parsed=true, highRisk=true, overlap=true` |
+| `A03` | `SignatureKiller` / `assets/origin.apk` | MISSED | **DETECTED** | `highRisk=true, sigKiller=true` |
+| `A04` | فایل `DEX` پنهان‌شده با `XOR` تک‌بایتی (`0x5A`) در `assets/` | MISSED | **DETECTED** | `highRisk=true, xorAsset=true` |
+| `A05` | دارایی رمزنگاری‌شدهٔ کوچک (`42 KB`) کنار stub `DEX` (`22 KB`) | MISSED | **DETECTED** | `highRisk=true, smallStub=true` |
+| `A06` | شناسهٔ پروژهٔ Firebase مخرب داخل `resources.arsc` | MISSED | **DETECTED** | `highRisk=true, firebase=fucker-eea7a` |
+| `A07` | دراپر Velora (`app_config.cfg` + `state-filter.proto` + `libnova*.so`) | MISSED | **DETECTED** | `family=Velora/Vision` |
+| `A08` | بدافزار `funytun` (`zzconf_payload.bin`) | MISSED | **DETECTED** | `family=funytun` |
+| `A09` | بدافزار `Lebeka` (`anywheresoftware.b4a` + `url.txt`/`port.txt`) | MISSED | **DETECTED** | `family=Lebeka` |
+| `A10` | بیلدر `CatX` (`gallerycatx` + `/Received.php`) | MISSED | **DETECTED** | `family=CatX` |
+| `A11` | بدافزار `Zirex` (`com/zirex/`, `ZirexAppCore`, `emulator_score`) | MISSED | **DETECTED** | `family=Zirex` |
+| `A12` | بدافزار `Spider RAT` (`com.spider.legend`, `/data/*/rat/*/`) | MISSED | **DETECTED** | `family=Spider RAT` |
+| `A13` | کتابخانهٔ پکر `libjiagu.so` همراه با `READ_SMS` | MISSED | **DETECTED** | `reviewCue=true, tier=2` |
+| `A14` | استتار `changeicon` (`YouTube`/`تلگرام`/`Google`/`Samsung`) + بستهٔ تکراری بیلدر | MISSED | **DETECTED** | `cloak=true, pkgHit=true, tier=2` |
+| `A15` | ماندگاری `SyncAdapter` همراه با `READ_SMS` | MISSED | **DETECTED** | `tier=2` |
+| `A16` | پیامک سرقت آفلاین (`ꜰ:` / `ꜱ:`) و فرمان `vpndomain` | MISSED | **DETECTED** | `r1=REVIEW_SIGNS, r2=REVIEW_SIGNS` |
+| `A17` | لینک‌های خام `.space` و `.lol` + `/Received.php` + طعمه‌های آذر ۱۴۰۵ | MISSED | **DETECTED** | `r1=KNOWN_DANGER, r2=KNOWN_DANGER, r3=REVIEW_SIGNS` |
+| `A18` | کیف‌پول‌های TRON و TON کلاهبرداری در لینک و QR | MISSED | **DETECTED** | `tron=KNOWN_DANGER, tonQr=KNOWN_DANGER` |
+| `A19` | فرار Multidex (`Zirex` داخل `classes2.dex`) | *(Pass 2)* | **DETECTED** | `family=Zirex, totalDex=102000` |
+| `A20` | کتابخانهٔ جعلی `.so` حاوی `DEX` خام (فاقد ELF) | *(Pass 2)* | **DETECTED** | `spoofed=lib/arm64-v8a/libhelper.so` |
+| `A21` | دراپر خارج از `assets/` و `res/raw/` (`res/drawable/stage2.apk`) | *(Pass 2)* | **DETECTED** | `dropper=res/drawable/stage2.apk` |
+| `A22` | سرقت پیامک فارسی از طریق ربات تلگرام (شناخته‌شده + عمومی `malvora.yar`) | *(Pass 2)* | **DETECTED** | `knownBot=Telegram-Exfil-Bot, generic=Persian-Telegram-SMS-Stealer` |
+| `A23` | شمارهٔ عددی FCM (`284874448559`) و `mrherodot-cd996` در `resources.arsc` | *(Pass 2)* | **DETECTED** | `fb1=284874448559, fb2=mrherodot-cd996` |
+| `A24` | سرور IPv4 مخرب (`103.77.224.22`, `159.223.209.173`) در لینک و VPN | *(Pass 2)* | **DETECTED** | `link=KNOWN_DANGER, vpn=HIGH_RISK` |
+| `A25` | لینک Velora دارای ZWSP (`mcir.yt/g\u200B/app.apk`)، `.skin` و `/botup/index.php` | *(Pass 2)* | **DETECTED** | `r1=KNOWN_DANGER, r2=KNOWN_DANGER, r3=REVIEW_SIGNS` |
+| `A26` | `DexClassLoader` + ضدانالیز + `RECEIVE_SMS` + اسکن خام با `fakeEnc` | *(Pass 2)* | **DETECTED** | `dyn=true, anti=true, reviewCue=true, tier=2, rawComp=null` |
+| `B01` | اپ سالم پک‌شده (الگوی `Delfan` — بدون دسترسی حساس) | CLEAN_OK | **CLEAN_OK** | `highRisk=false, tier=1` |
+| `B02` | اپ سالم گوگل‌پلی با `libpairipcore.so` | CLEAN_OK | **CLEAN_OK** | `highRisk=false, reviewCue=false` |
+| `B03` | بسته‌های رسمی YouTube / Telegram / Chrome / Google / Samsung | CLEAN_OK | **CLEAN_OK** | `noFalseCloak=true` |
+| `B04` | اپ سالم با `SyncAdapter` بدون SMS/Accessibility | CLEAN_OK | **CLEAN_OK** | `tier=0` |
+| `B05` | آدرس‌های رسمی `bitpin.ir`, `tetherland.com`, `adliran.ir` | CLEAN_OK | **CLEAN_OK** | `evidence=0` |
+| `B06` | APK سالم با PNG و فونت TTF معتبر | CLEAN_OK | **CLEAN_OK** | `highRisk=false` |
+| `B07` | اپ سالم Multidex (`classes.dex` کوچک `18 KB` + `classes2.dex` بزرگ `400 KB` + ELF سالم) | *(Pass 2)* | **CLEAN_OK** | `totalDex=418000, tiny=false, highRisk=false` |
+| `B08` | اپ بانکی سالم با `DexClassLoader` + ضددیباگ بدون مجوز حساس + `baambank.ir` رسمی | *(Pass 2)* | **CLEAN_OK** | `highRisk=false, tier=1, baamEvidence=0` |
+| `B09` | پروفایل ART (`baseline.prof` با هدر `pro\0`) و `assets/juspay/*.jsa` | *(QA واقعی)* | **CLEAN_OK** | `highRisk=false, reviewCue=false` |
+| `B10` | ماژول‌های `assets/audience_network/classes.dex` و `assets/chimera-modules/pgs_release.apk` در اپ‌های کامل | *(QA واقعی)* | **CLEAN_OK** | `metaDropper=null, chimeraDropper=null` |
+| `B11` | ضد-فرار: فایل رمزنگاری‌شده به اسم `baseline.prof` بدون هدر `pro\0` کنار stub DEX | *(QA واقعی)* | **DETECTED** | `highRisk=true, smallEnc=assets/dexopt/baseline.prof` |
 
 ---
 
-## ۵. وضعیت توصیهٔ انتشار
-**وضعیت فعلی: «آمادهٔ تست نهایی کاربری (Pre-Release Candidate) — نیازمند تأیید چند مورد دستی محدود پیش از انتشار عمومی»**  
-بخش عمدهٔ ماتریس پذیرش (`R01`, `R02`, `R04`, `R06` اسکن گوشی, `R08`, `R10` اشتراک/چرخش, `R11` Private DNS روی API 35, `R12` تاریک/۲۰۰٪/`320dp`/والدین, `R13`, `R14`) با موفقیت روی **TECNO POVA 6 Neo (Android 15)** اجرا و با صفر کرش تأیید شد و ۳ ایراد کشف‌شده حین تست روی گوشی نیز برطرف شدند. موارد باقیمانده صرفاً شامل: (۱) ری‌استارت فیزیکی گوشی برای تأیید بقای جاب (`R03`)، (۲) انتخاب دستی یک فایل `XAPK`/`APKS`، یک تصویر `QR` و یک فایل `.sepr` از انتخاب‌گر فایل سیستم (`R05`/`R07`/`R09`)، و (۳) بررسی روی یک گوشی اندروید قدیمی‌تر (API 23–27) و TalkBack (`R11`/`R12`) است.
+## ۴. نتایج تست زنده روی گوشی واقعی (`TECNO LI6` · Android 15 / API 35)
+
+| کد | آزمون | وضعیت | مدرک / خروجی ثبت‌شده |
+|---|---|---|---|
+| `T0` | نصب `adb install -r` + بررسی مجوزهای نصب‌شده | **PASS** | `versionCode=28`, `versionName=1.5.0` · فقط ۳ مجوز (`QUERY_ALL_PACKAGES`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`) |
+| `T1` | اجرای `MainActivity` (شروع سرد) | **PASS** | `TotalTime: 727ms` (اول) / `847ms` (بازنصب) · کارت وضعیت زنده و دکمه‌ها سالم |
+| `T2` | بررسی کامل امنیت گوشی (`PermissionsAuditActivity`) روی ۴۹۱ بسته (۱۵۳ برنامهٔ کاربر، ۳۳۸ سیستمی ردشده) | **PASS (پس از اصلاح)** | قبل از اصلاح: `26` قرمز / `48` زرد / `79` سبز (`31,425ms`). بعد از اصلاح: **`5` قرمز / `51` زرد / `97` سبز (`30,547ms` · قواعد `2026.12.24-v7`)**! تمامی هشدارهای کاذب (`Bazaar`, `Mi Store`, `Divar`, `MAX`, `Google Play Games`, `Glow Hockey`, `ADM`, `Busuu`, `CamScanner`, `Cisco`, `RAR`, `Reddit`) برطرف شدند؛ شکار واقعی `Memrise` (`assets/SignatureKiller/origin.apk`) حفظ شد. *(نکتهٔ بهینه‌سازی آینده: زمان ~۳۰.۵ ثانیه عمدتاً ناشی از IPCهای `PackageManager` در ۱۵۳ برنامه است و در نسخهٔ بعدی قابل کاهش خواهد بود.)* |
+| `T3a` | `LinkCheckActivity` — IPv4 مخرب (`http://103.77.224.22/Received.php`) | **PASS** | «این لینک را باز نکن» + تطبیق آدرس IP با فهرست سرورهای بدافزار |
+| `T3b` | `LinkCheckActivity` — فرمان پیامکی (`19lJT vpndomain evil.example.invalid`) | **PASS** | «با احتیاط بررسی کن» + `الگوی فرمان پیامکی کنترل بدافزار (SMS C2 / vpndomain)` |
+| `T3c` | `LinkCheckActivity` — کیف‌پول TRON (`TWehmuU4DZAmHWLYkK7QC2rFY999yiCU6j`) | **PASS** | «این لینک را باز نکن» + `کیف پول رمزارز ثبت‌شده در شبکهٔ کلاهبرداری (TRON)` |
+| `T3d` | `LinkCheckActivity` — دامنه‌های جدید (`mcir.yt/g/app.apk` و `kooro.skin`) | **PASS** | «این لینک را باز نکن» + تطبیق `mcir.yt` + `.apk` + `.yt` |
+| `T3e` | `LinkCheckActivity` — دامنهٔ رسمی بانک ملی (`https://baambank.ir/login`) | **PASS** | «نشانهٔ خطر شناخته‌شده‌ای دیده نشد» + تطبیق رسمی بانک ملی ایران (۰ هشدار کاذب) |
+| `T4` | `ScamExamplesActivity` — کارت ۵ (آذر/دی ۱۴۰۵) + اجرای نمونه | **PASS** | نمایش کارت ۵ و باز شدن `LinkCheckActivity` روی `tarhim-demo.example.invalid/app.apk` («با احتیاط بررسی کن») |
+| `T5` | `EmergencyHelpActivity` — تیک «فایل یا برنامه‌ای نصب کردم» | **PASS** | نمایش قدم حالت هواپیما (Airplane Mode)، صندوق `Sent` (`ꜰ:` / `ꜱ:`) و هشدار ۴۸ صرافی رمزارز |
+| `T6a/b` | `SettingsActivity` — نسخه، منبع `MALVORA` و خودآزمایی (Self-Test) | **PASS** | نمایش `1.5.0 (کد 28 · direct)` + `MALVORA / Webamooz` + `لینک: ✓ موفق`، `QR: ✓ موفق`، `دیتابیس (388 مورد): ✓ موفق`، `اعلان آزمایشی: ✓`، `Job: پایدار پس از ری‌استارت` |
+| `T6c` | `VpnConfigActivity` — IPv4 مخرب داخل `vless://...@159.223.209.173:443` | **PASS** | «نشانهٔ پرخطر در تنظیمات» + `159[.]223[.]209[.]173` + Velora/Vision (بدون افشای UUID) |
+| `T7` | `ApkInspectActivity` — انتخاب‌گر SAF | **PASS** | باز شدن تمیز `com.google.android.documentsui.picker.PickActivity` و بازگشت امن بدون مجوز حافظه |
+| `LOG` | بررسی `adb logcat -d` | **PASS** | **`ZERO_CRASHES_ZERO_ANRS`** (صفر کرش، صفر ANR، صفر استثنای کنترل‌نشده) |

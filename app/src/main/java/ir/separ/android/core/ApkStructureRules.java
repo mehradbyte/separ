@@ -1,33 +1,51 @@
 package ir.separ.android.core;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Pure-Java static APK forensic & IOC inspection engine.
  * Compatible with Android API 23–35 and standard JDK 17 unit tests.
  *
+ * Incorporates reverse-engineered Iranian Android malware heuristics & attribution:
+ *   MALVORA / Webamooz — https://malvora.webamooz.com (CC BY 4.0 / MIT)
+ *
  * Detects (100% offline, zero extra permissions):
  * 1. Known Iranian banking RAT package IDs, signing cert SHA-256s, APK SHA-256s, and native/DEX hashes.
- * 2. Custom non-standard AppComponentFactory (primary indicator of in-memory DEX packers like Velora/Vision).
- * 3. Fake ZIP encryption bit (0x0001) anti-analysis tampering.
- * 4. Embedded dropper payloads (assets/*.apk, res/raw/*.apk, assets/*.dex — CatX Dropper Mode).
- * 5. Stub-DEX (< 25 KB) + native library (.so) packer patterns.
- * 6. High-entropy disguised payload assets (assets/*.proto >= 100 KB OR any non-media disguised asset >= 150 KB
- *    with Shannon entropy >= 7.75 and no standard benign file header).
- * 7. Suspicious auto-generated packer X.509 signing certificates (e.g., O=np/OU=np/CN=np or >200-year validity).
+ * 2. Custom non-standard AppComponentFactory (in-memory DEX packers like Velora/Vision).
+ * 3. Fake ZIP encryption bit (0x0001) + raw-DEFLATE resilient reading that bypasses fake flags.
+ * 4. ZIP overlapping local-header trick (anti-analysis tampering) & SignatureKiller / origin.apk.
+ * 5. Embedded dropper payloads (assets/*.apk, res/raw/*.apk, assets/*.dex) & single-byte XOR'd DEX/APK.
+ * 6. Stub-DEX (< 25 KB / < 65 KB) + native library (.so) + high-entropy encrypted assets (20 KB+ / 150 KB+).
+ * 7. Offline AES-256-CTR decryption of Velora/Vision config assets (dd.txt, ddv.txt, data.txt).
+ * 8. Plaintext malicious Firebase project ID scan inside resources.arsc (bypasses DEX packers!).
+ * 9. Static family signatures: Velora/Vision, Zirex (Dolatyar), funytun, Lebeka (B4A), CatX, Spider RAT.
+ * 10. Packer native libs (excluding benign Google Play libpairip*) and Velora libnova*.so stubs.
+ * 11. Suspicious auto-generated packer X.509 signing certificates (O=np/OU=np/CN=np or >200-year validity).
  */
 public final class ApkStructureRules {
 
@@ -37,6 +55,46 @@ public final class ApkStructureRules {
     private static final int FLAG_ENCRYPTED = 0x0001;
     private static final int MAX_EOCD_SCAN = 65535 + 22;
     private static final int ENTROPY_SAMPLE_BYTES = 32768;
+    private static final int MAX_DEX_SCAN_BYTES = 512 * 1024;
+    private static final int MAX_ARSC_SCAN_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_CONFIG_ASSET_BYTES = 64 * 1024;
+
+    // Public family AES-256-CTR key/nonce documented by MALVORA / Webamooz (tools/velora_assets_decrypt.py, MIT)
+    private static final byte[] VELORA_AES_KEY = decodeHexBytes(
+        "5160766a1e9a59ec42be90d9c9f7aa7bca7245abb3d3716e9b0178acef6dd2ef"
+    );
+    private static final byte[] VELORA_CTR_IV = decodeHexBytes(
+        "93b3a259ea9543950000000000000000"
+    );
+
+    private static byte[] decodeHexBytes(String hex) {
+        if (hex == null || (hex.length() % 2) != 0) return null;
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            int hi = Character.digit(hex.charAt(i * 2), 16);
+            int lo = Character.digit(hex.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) return null;
+            out[i] = (byte) ((hi << 4) | lo);
+        }
+        return out;
+    }
+
+    private static final Pattern VELORA_NOVA_LIB = Pattern.compile(
+        "^libnova[0-9a-f]{4,12}\\.so$"
+    );
+    private static final Pattern ROOT_DEX_PATTERN = Pattern.compile("^classes\\d*\\.dex$");
+    private static final String[] PERSIAN_TELEGRAM_STEALER_LURES = new String[]{
+        "شماره کارت", "رمز دوم", "یارانه", "ابلاغیه", "کارت عروسی"
+    };
+
+    private static final String[] PACKER_LIB_PREFIXES = new String[]{
+        "libjiagu", "libdexhelper", "libshell", "libapkprotect", "libyximg", "libsecexe",
+        "libnesec", "libprotectclass", "libbaiduprotect", "libtup.so", "libmobisec",
+        "libdexprotector", "libcms.so", "libstub", "libjni_encrypt", "libdexjni",
+        "libtosprotection", "libsgmain", "libcovault", "libapp_protect", "liblegu",
+        "libnqshield", "libkwscmm", "libijm", "libexec.so", "libappguard",
+        "libdexload", "libvdog", "libfdog"
+    };
 
     private static final Set<String> BENIGN_ASSET_EXTENSIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
         ".ttf", ".otf", ".woff", ".woff2",
@@ -129,11 +187,6 @@ public final class ApkStructureRules {
         return KNOWN_MALWARE_COMPONENT_SHA256.get(norm);
     }
 
-    /**
-     * Returns true when an app registers a custom non-AndroidX AppComponentFactory.
-     * In-memory DEX packers (Velora/Vision, DptBridge, etc.) rely on a custom AppComponentFactory
-     * to instantiate hidden activities/receivers directly from native memory.
-     */
     public static boolean isSuspiciousAppComponentFactory(String factoryClassName) {
         if (factoryClassName == null) return false;
         String trimmed = factoryClassName.trim();
@@ -141,10 +194,6 @@ public final class ApkStructureRules {
         return !STANDARD_COMPONENT_FACTORIES.contains(trimmed);
     }
 
-    /**
-     * Detects placeholder/auto-generated packer signing certificates observed in Velora/Vision
-     * (e.g., O=np + OU=np + CN=np, or absurd >200-year validity like 999 years).
-     */
     public static boolean isSuspiciousPackerCertificate(String subjectDn, long validityYears) {
         if (subjectDn != null) {
             String lower = subjectDn.toLowerCase(Locale.ROOT).replace(" ", "");
@@ -153,6 +202,64 @@ public final class ApkStructureRules {
             }
         }
         return validityYears >= 200;
+    }
+
+    /**
+     * Reads ZIP entry names directly from the raw Central Directory.
+     * Succeeds even when fake encryption bits or overlapping headers break standard ZipFile parsers.
+     */
+    public static List<String> listEntryNamesRaw(File apkFile, int maxEntries) {
+        if (apkFile == null || !apkFile.isFile() || !apkFile.canRead() || maxEntries <= 0) {
+            return Collections.emptyList();
+        }
+        try (RandomAccessFile raf = new RandomAccessFile(apkFile, "r")) {
+            byte[] cd = readCentralDirectoryBytes(raf);
+            if (cd == null) return Collections.emptyList();
+            List<String> names = new ArrayList<>();
+            int pos = 0;
+            while (pos + 46 <= cd.length && names.size() < maxEntries) {
+                if (readIntLE(cd, pos) != SIG_CEN) break;
+                int nameLen = readShortLE(cd, pos + 28);
+                int extraLen = readShortLE(cd, pos + 30);
+                int commentLen = readShortLE(cd, pos + 32);
+                int next = pos + 46 + nameLen + extraLen + commentLen;
+                if (next > cd.length) break;
+                names.add(new String(cd, pos + 46, nameLen, StandardCharsets.UTF_8));
+                pos = next;
+            }
+            return names;
+        } catch (IOException | RuntimeException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static byte[] readCentralDirectoryBytes(RandomAccessFile raf) throws IOException {
+        long fileLen = raf.length();
+        if (fileLen < 22) return null;
+        int scanLen = (int) Math.min(fileLen, MAX_EOCD_SCAN);
+        byte[] tail = new byte[scanLen];
+        raf.seek(fileLen - scanLen);
+        raf.readFully(tail);
+        int eocdOffsetInTail = -1;
+        for (int i = scanLen - 22; i >= 0; i--) {
+            if (readIntLE(tail, i) == SIG_EOCD) {
+                int commentLen = readShortLE(tail, i + 20);
+                if (i + 22 + commentLen == scanLen) {
+                    eocdOffsetInTail = i;
+                    break;
+                }
+            }
+        }
+        if (eocdOffsetInTail < 0) return null;
+        long cdSize = readUIntLE(tail, eocdOffsetInTail + 12);
+        long cdOffset = readUIntLE(tail, eocdOffsetInTail + 16);
+        if (cdOffset + cdSize > fileLen || cdSize <= 0 || cdSize > 16L * 1024L * 1024L) {
+            return null;
+        }
+        byte[] cd = new byte[(int) cdSize];
+        raf.seek(cdOffset);
+        raf.readFully(cd);
+        return cd;
     }
 
     public static final class ZipInspection {
@@ -171,6 +278,24 @@ public final class ApkStructureRules {
         public final String spoofedMediaPayloadAsset;
         public final String spoofedMediaDetail;
         public final String embeddedScrcpyAsset;
+
+        // v1.5.0 MALVORA-hardened forensic fields
+        public final boolean zipOverlapTrick;
+        public final String zipOverlapSample;
+        public final String signatureKillerEntry;
+        public final String xorPayloadAsset;
+        public final String xorPayloadDetail;
+        public final String smallEncryptedAsset;
+        public final double smallEncryptedEntropy;
+        public final String packerNativeLib;
+        public final boolean hasVeloraNovaLib;
+        public final String veloraDecryptedC2;
+        public final String veloraDecryptedVpnC2;
+        public final String maliciousFirebaseProject;
+        public final String malvoraFamilyMatch;
+        public final String malvoraFamilyDetailFa;
+        public final boolean hasDynamicDexLoading;
+        public final boolean hasAntiAnalysisCues;
 
         public ZipInspection(
             boolean parsed,
@@ -213,6 +338,91 @@ public final class ApkStructureRules {
             String spoofedMediaDetail,
             String embeddedScrcpyAsset
         ) {
+            this(
+                parsed, fakeZipEncryption, encryptedEntrySample, classesDexSize, nativeSoCount,
+                largeProtoAsset, largeProtoSize, largeProtoEntropy, embeddedDropperAsset,
+                disguisedHighEntropyAsset, disguisedAssetSize, disguisedAssetEntropy,
+                spoofedMediaPayloadAsset, spoofedMediaDetail, embeddedScrcpyAsset,
+                false, null, null, null, null, null, -1.0, null, false, null, null, null, null, null
+            );
+        }
+
+        public ZipInspection(
+            boolean parsed,
+            boolean fakeZipEncryption,
+            String encryptedEntrySample,
+            long classesDexSize,
+            int nativeSoCount,
+            String largeProtoAsset,
+            long largeProtoSize,
+            double largeProtoEntropy,
+            String embeddedDropperAsset,
+            String disguisedHighEntropyAsset,
+            long disguisedAssetSize,
+            double disguisedAssetEntropy,
+            String spoofedMediaPayloadAsset,
+            String spoofedMediaDetail,
+            String embeddedScrcpyAsset,
+            boolean zipOverlapTrick,
+            String zipOverlapSample,
+            String signatureKillerEntry,
+            String xorPayloadAsset,
+            String xorPayloadDetail,
+            String smallEncryptedAsset,
+            double smallEncryptedEntropy,
+            String packerNativeLib,
+            boolean hasVeloraNovaLib,
+            String veloraDecryptedC2,
+            String veloraDecryptedVpnC2,
+            String maliciousFirebaseProject,
+            String malvoraFamilyMatch,
+            String malvoraFamilyDetailFa
+        ) {
+            this(
+                parsed, fakeZipEncryption, encryptedEntrySample, classesDexSize, nativeSoCount,
+                largeProtoAsset, largeProtoSize, largeProtoEntropy, embeddedDropperAsset,
+                disguisedHighEntropyAsset, disguisedAssetSize, disguisedAssetEntropy,
+                spoofedMediaPayloadAsset, spoofedMediaDetail, embeddedScrcpyAsset,
+                zipOverlapTrick, zipOverlapSample, signatureKillerEntry, xorPayloadAsset,
+                xorPayloadDetail, smallEncryptedAsset, smallEncryptedEntropy, packerNativeLib,
+                hasVeloraNovaLib, veloraDecryptedC2, veloraDecryptedVpnC2, maliciousFirebaseProject,
+                malvoraFamilyMatch, malvoraFamilyDetailFa, false, false
+            );
+        }
+
+        public ZipInspection(
+            boolean parsed,
+            boolean fakeZipEncryption,
+            String encryptedEntrySample,
+            long classesDexSize,
+            int nativeSoCount,
+            String largeProtoAsset,
+            long largeProtoSize,
+            double largeProtoEntropy,
+            String embeddedDropperAsset,
+            String disguisedHighEntropyAsset,
+            long disguisedAssetSize,
+            double disguisedAssetEntropy,
+            String spoofedMediaPayloadAsset,
+            String spoofedMediaDetail,
+            String embeddedScrcpyAsset,
+            boolean zipOverlapTrick,
+            String zipOverlapSample,
+            String signatureKillerEntry,
+            String xorPayloadAsset,
+            String xorPayloadDetail,
+            String smallEncryptedAsset,
+            double smallEncryptedEntropy,
+            String packerNativeLib,
+            boolean hasVeloraNovaLib,
+            String veloraDecryptedC2,
+            String veloraDecryptedVpnC2,
+            String maliciousFirebaseProject,
+            String malvoraFamilyMatch,
+            String malvoraFamilyDetailFa,
+            boolean hasDynamicDexLoading,
+            boolean hasAntiAnalysisCues
+        ) {
             this.parsed = parsed;
             this.fakeZipEncryption = fakeZipEncryption;
             this.encryptedEntrySample = encryptedEntrySample;
@@ -228,6 +438,22 @@ public final class ApkStructureRules {
             this.spoofedMediaPayloadAsset = spoofedMediaPayloadAsset;
             this.spoofedMediaDetail = spoofedMediaDetail;
             this.embeddedScrcpyAsset = embeddedScrcpyAsset;
+            this.zipOverlapTrick = zipOverlapTrick;
+            this.zipOverlapSample = zipOverlapSample;
+            this.signatureKillerEntry = signatureKillerEntry;
+            this.xorPayloadAsset = xorPayloadAsset;
+            this.xorPayloadDetail = xorPayloadDetail;
+            this.smallEncryptedAsset = smallEncryptedAsset;
+            this.smallEncryptedEntropy = smallEncryptedEntropy;
+            this.packerNativeLib = packerNativeLib;
+            this.hasVeloraNovaLib = hasVeloraNovaLib;
+            this.veloraDecryptedC2 = veloraDecryptedC2;
+            this.veloraDecryptedVpnC2 = veloraDecryptedVpnC2;
+            this.maliciousFirebaseProject = maliciousFirebaseProject;
+            this.malvoraFamilyMatch = malvoraFamilyMatch;
+            this.malvoraFamilyDetailFa = malvoraFamilyDetailFa;
+            this.hasDynamicDexLoading = hasDynamicDexLoading;
+            this.hasAntiAnalysisCues = hasAntiAnalysisCues;
         }
 
         public boolean hasTinyDexPacker() {
@@ -258,17 +484,91 @@ public final class ApkStructureRules {
             return embeddedScrcpyAsset != null;
         }
 
+        public boolean hasXorPayload() {
+            return xorPayloadAsset != null;
+        }
+
+        public boolean hasVeloraDecryptedConfig() {
+            return veloraDecryptedC2 != null || veloraDecryptedVpnC2 != null;
+        }
+
         /**
          * High-confidence structural malware indicator suitable for elevating installed apps to Tier 2
-         * without false positives on normal Play/Bazaar apps.
+         * WITHOUT false positives on benign packed apps (e.g., streaming apps using packers with zero SMS/Accessibility).
          */
         public boolean isHighRiskPackerOrTampering() {
             if (fakeZipEncryption) return true;
+            if (zipOverlapTrick) return true;
+            if (signatureKillerEntry != null) return true;
             if (hasEmbeddedDropperPayload()) return true;
+            if (xorPayloadAsset != null) return true;
             if (hasSpoofedMediaPayload()) return true;
             if (hasEmbeddedScrcpyTool()) return true;
-            if (hasSmallStubDex() && (largeProtoAsset != null || hasDisguisedEncryptedAsset())) return true;
+            if (hasVeloraNovaLib) return true;
+            if (hasVeloraDecryptedConfig()) return true;
+            if (maliciousFirebaseProject != null) return true;
+            if (malvoraFamilyMatch != null) return true;
+            if (hasSmallStubDex() && (largeProtoAsset != null || hasDisguisedEncryptedAsset() || smallEncryptedAsset != null)) {
+                return true;
+            }
             return largeProtoAsset != null && largeProtoEntropy >= 7.6 && nativeSoCount > 0;
+        }
+
+        /**
+         * Weak/review-only packer cues (e.g. generic protector .so or standalone encrypted asset with full-size DEX).
+         * Elevates to Tier 2 ONLY when paired with sensitive permissions (SMS / Accessibility / Admin / Overlay / Install).
+         */
+        public boolean hasReviewOnlyPackerCue() {
+            return packerNativeLib != null || smallEncryptedAsset != null
+                || (hasDynamicDexLoading && hasAntiAnalysisCues);
+        }
+
+        /**
+         * Concise Persian summary of the strongest v1.5.0 forensic finding, or null if none.
+         */
+        public String buildForensicHighlightFa() {
+            if (veloraDecryptedC2 != null || veloraDecryptedVpnC2 != null) {
+                String host = veloraDecryptedC2 != null ? veloraDecryptedC2 : veloraDecryptedVpnC2;
+                return "کانفیگ رمزگشایی‌شدهٔ بدافزار Velora/Vision (سرور مخفی: " + host + ")";
+            }
+            if (maliciousFirebaseProject != null) {
+                return "پروژهٔ Firebase مخرب ثبت‌شده در MALVORA (" + maliciousFirebaseProject + ")";
+            }
+            if (malvoraFamilyMatch != null) {
+                return malvoraFamilyDetailFa != null ? malvoraFamilyDetailFa
+                    : ("شباهت ساختاری با خانوادهٔ بدافزار " + malvoraFamilyMatch);
+            }
+            if (signatureKillerEntry != null) {
+                return "ترفند جعل امضا (SignatureKiller / " + signatureKillerEntry + ")";
+            }
+            if (zipOverlapTrick) {
+                return "دستکاری هم‌پوشانی هدرهای ZIP (ترفند ضدآنالیز: " + zipOverlapSample + ")";
+            }
+            if (xorPayloadAsset != null) {
+                return xorPayloadDetail != null ? xorPayloadDetail : ("فایل اجرایی XORشده در " + xorPayloadAsset);
+            }
+            if (hasVeloraNovaLib) {
+                return "کتابخانهٔ بومی ضد-تحلیل Velora (libnova*.so)";
+            }
+            if (hasSpoofedMediaPayload()) {
+                return spoofedMediaDetail;
+            }
+            if (hasEmbeddedScrcpyTool()) {
+                return "ابزار ضبط مخفی صفحه (scrcpy/ADB): " + embeddedScrcpyAsset;
+            }
+            if (fakeZipEncryption) {
+                return "دستکاری ضدآنالیز ZIP (بیت رمزنگاری جعلی روی " + encryptedEntrySample + ")";
+            }
+            if (hasEmbeddedDropperPayload()) {
+                return "فایل نصبی یا کد اجرایی مخفی داخل بسته (" + embeddedDropperAsset + ")";
+            }
+            if (largeProtoAsset != null && (largeProtoEntropy < 0 || largeProtoEntropy >= 7.5)) {
+                return "پایلود رمزنگاری‌شدهٔ مشکوک در بسته (" + largeProtoAsset + ")";
+            }
+            if (hasDisguisedEncryptedAsset()) {
+                return "فایل باینری رمزنگاری‌شدهٔ ناشناس در بسته (" + disguisedHighEntropyAsset + ")";
+            }
+            return null;
         }
 
         public static ZipInspection empty() {
@@ -277,74 +577,58 @@ public final class ApkStructureRules {
     }
 
     /**
-     * Fast raw Central Directory inspection of an APK file.
-     * Works even when the APK sets fake ZIP encryption bits that break standard ZipFile parsers.
+     * Fast raw Central Directory + resilient raw-DEFLATE inspection of an APK file.
+     * Works even when the APK sets fake ZIP encryption bits or overlapping headers that break ZipFile.
      */
     public static ZipInspection inspectApkZip(File apkFile, boolean computePayloadEntropy) {
         if (apkFile == null || !apkFile.isFile() || !apkFile.canRead()) {
             return ZipInspection.empty();
         }
         try (RandomAccessFile raf = new RandomAccessFile(apkFile, "r")) {
-            long fileLen = raf.length();
-            if (fileLen < 22) return ZipInspection.empty();
-
-            int scanLen = (int) Math.min(fileLen, MAX_EOCD_SCAN);
-            byte[] tail = new byte[scanLen];
-            long tailStart = fileLen - scanLen;
-            raf.seek(tailStart);
-            raf.readFully(tail);
-
-            int eocdOffsetInTail = -1;
-            for (int i = scanLen - 22; i >= 0; i--) {
-                if (readIntLE(tail, i) == SIG_EOCD) {
-                    int commentLen = readShortLE(tail, i + 20);
-                    if (i + 22 + commentLen == scanLen) {
-                        eocdOffsetInTail = i;
-                        break;
-                    }
-                }
-            }
-            if (eocdOffsetInTail < 0) {
-                return ZipInspection.empty();
-            }
-
-            int totalEntries = readShortLE(tail, eocdOffsetInTail + 10);
-            long cdSize = readUIntLE(tail, eocdOffsetInTail + 12);
-            long cdOffset = readUIntLE(tail, eocdOffsetInTail + 16);
-            if (cdOffset + cdSize > fileLen || cdSize > 16L * 1024L * 1024L) {
-                return ZipInspection.empty();
-            }
-
-            byte[] cd = new byte[(int) cdSize];
-            raf.seek(cdOffset);
-            raf.readFully(cd);
+            byte[] cd = readCentralDirectoryBytes(raf);
+            if (cd == null) return ZipInspection.empty();
 
             boolean fakeEncrypted = false;
             String encryptedSample = null;
             long classesDexSize = -1;
+            long totalDexSize = 0;
             int nativeSoCount = 0;
+
+            List<CdEntry> dexEntries = new ArrayList<>();
+            List<CdEntry> nativeLibCandidates = new ArrayList<>();
+            CdEntry arscEntry = null;
+            CdEntry appConfigEntry = null;
+            CdEntry ddEntry = null;
+            CdEntry ddvEntry = null;
+            CdEntry dataEntry = null;
+            boolean hasAssetsUrlTxt = false;
+            boolean hasAssetsPortTxt = false;
+            boolean hasAnyAssetsProto = false;
+            boolean hasFunytunPayload = false;
+
+            String signatureKillerEntry = null;
+            String packerNativeLib = null;
+            boolean hasVeloraNovaLib = false;
 
             String largeProtoAsset = null;
             long largeProtoSize = 0;
-            int largeProtoMethod = -1;
-            long largeProtoLocalOffset = -1;
-            long largeProtoCompSize = 0;
+            CdEntry largeProtoEntry = null;
 
             String embeddedDropperAsset = null;
+            String sdkEmbeddedModule = null;
             String embeddedScrcpyAsset = null;
 
             String candidateAsset = null;
             long candidateAssetSize = 0;
-            int candidateMethod = -1;
-            long candidateLocalOffset = -1;
-            long candidateCompSize = 0;
+            CdEntry candidateEntry = null;
 
-            // Track up to 12 largest media/font assets (>= 32 KB) in assets/ or res/raw/ for extension-spoofing check
-            java.util.List<MediaEntry> mediaCandidates = new java.util.ArrayList<>();
+            List<CdEntry> allEntries = new ArrayList<>();
+            List<CdEntry> mediaCandidates = new ArrayList<>();
+            List<CdEntry> xorAndSmallCandidates = new ArrayList<>();
 
             int pos = 0;
             int parsedEntries = 0;
-            while (pos + 46 <= cd.length && parsedEntries < Math.max(totalEntries, 65535)) {
+            while (pos + 46 <= cd.length && parsedEntries < 65535) {
                 if (readIntLE(cd, pos) != SIG_CEN) break;
                 int gpFlag = readShortLE(cd, pos + 8);
                 int method = readShortLE(cd, pos + 10);
@@ -360,6 +644,9 @@ public final class ApkStructureRules {
 
                 String name = new String(cd, pos + 46, nameLen, StandardCharsets.UTF_8);
                 String lowerName = name.toLowerCase(Locale.ROOT);
+                CdEntry ce = new CdEntry(name, lowerName, method, localHeaderOffset, compSize, uncompSize, nameLen, extraLen);
+                allEntries.add(ce);
+
                 boolean inAssetsOrRaw = lowerName.startsWith("assets/") || lowerName.startsWith("res/raw/");
 
                 if ((gpFlag & FLAG_ENCRYPTED) != 0) {
@@ -367,49 +654,110 @@ public final class ApkStructureRules {
                     if (encryptedSample == null) encryptedSample = name;
                 }
 
+                if (signatureKillerEntry == null
+                    && (lowerName.contains("signaturekiller")
+                        || "assets/origin.apk".equals(lowerName)
+                        || lowerName.endsWith("/origin.apk"))) {
+                    signatureKillerEntry = name;
+                }
+
                 if (embeddedScrcpyAsset == null && isEmbeddedScrcpyEntry(lowerName)) {
                     embeddedScrcpyAsset = name;
                 }
 
-                if ("classes.dex".equals(name)) {
-                    classesDexSize = uncompSize;
+                if ("assets/url.txt".equals(lowerName)) hasAssetsUrlTxt = true;
+                else if ("assets/port.txt".equals(lowerName)) hasAssetsPortTxt = true;
+                else if ("assets/app_config.cfg".equals(lowerName)) appConfigEntry = ce;
+                else if ("assets/dd.txt".equals(lowerName)) ddEntry = ce;
+                else if ("assets/ddv.txt".equals(lowerName)) ddvEntry = ce;
+                else if ("assets/data.txt".equals(lowerName)) dataEntry = ce;
+                else if (lowerName.endsWith("zzconf_payload.bin")) hasFunytunPayload = true;
+                if (lowerName.startsWith("assets/") && lowerName.endsWith(".proto")) hasAnyAssetsProto = true;
+
+                if (ROOT_DEX_PATTERN.matcher(name).matches()) {
+                    dexEntries.add(ce);
+                    totalDexSize += uncompSize;
+                } else if ("resources.arsc".equals(name)) {
+                    arscEntry = ce;
                 } else if (name.startsWith("lib/") && name.endsWith(".so")) {
                     nativeSoCount++;
+                    if (uncompSize >= 8_000) {
+                        nativeLibCandidates.add(ce);
+                    }
+                    int slash = lowerName.lastIndexOf('/');
+                    String baseSo = slash >= 0 ? lowerName.substring(slash + 1) : lowerName;
+                    if (VELORA_NOVA_LIB.matcher(baseSo).matches()) {
+                        hasVeloraNovaLib = true;
+                    } else if (packerNativeLib == null && isKnownPackerLib(baseSo)) {
+                        packerNativeLib = baseSo;
+                    }
+                } else if ((lowerName.endsWith(".apk") || lowerName.endsWith(".dex")) && uncompSize >= 8_000) {
+                    if (isKnownBenignSdkModule(lowerName)) {
+                        if (sdkEmbeddedModule == null) {
+                            sdkEmbeddedModule = name;
+                        }
+                    } else if (embeddedDropperAsset == null) {
+                        embeddedDropperAsset = name;
+                    }
+                } else if (inAssetsOrRaw && lowerName.endsWith(".jar") && uncompSize >= 8_000) {
+                    if (embeddedDropperAsset == null && !isEmbeddedScrcpyEntry(lowerName)) {
+                        embeddedDropperAsset = name;
+                    }
                 } else if (inAssetsOrRaw && lowerName.endsWith(".proto") && uncompSize >= 100_000) {
                     if (uncompSize > largeProtoSize) {
                         largeProtoAsset = name;
                         largeProtoSize = uncompSize;
-                        largeProtoMethod = method;
-                        largeProtoLocalOffset = localHeaderOffset;
-                        largeProtoCompSize = compSize;
-                    }
-                } else if (inAssetsOrRaw
-                    && (lowerName.endsWith(".apk") || lowerName.endsWith(".dex"))
-                    && uncompSize >= 8_000) {
-                    if (embeddedDropperAsset == null) {
-                        embeddedDropperAsset = name;
+                        largeProtoEntry = ce;
                     }
                 } else if (inAssetsOrRaw && uncompSize >= 150_000 && !isBenignAssetExtension(lowerName)) {
                     if (uncompSize > candidateAssetSize) {
                         candidateAsset = name;
                         candidateAssetSize = uncompSize;
-                        candidateMethod = method;
-                        candidateLocalOffset = localHeaderOffset;
-                        candidateCompSize = compSize;
+                        candidateEntry = ce;
                     }
                 } else if (inAssetsOrRaw && uncompSize >= 32_000 && isStrictMagicCheckedExtension(lowerName)) {
-                    mediaCandidates.add(new MediaEntry(name, lowerName, uncompSize, method, localHeaderOffset, compSize));
+                    mediaCandidates.add(ce);
+                }
+
+                if (inAssetsOrRaw && uncompSize >= 8_000 && !isBenignAssetExtension(lowerName)) {
+                    xorAndSmallCandidates.add(ce);
                 }
 
                 pos = next;
                 parsedEntries++;
             }
 
+            classesDexSize = dexEntries.isEmpty() ? -1 : totalDexSize;
+
+            // Detect ZIP overlapping local headers (anti-analysis trick)
+            boolean zipOverlapTrick = false;
+            String zipOverlapSample = null;
+            if (allEntries.size() >= 2) {
+                List<CdEntry> byOffset = new ArrayList<>(allEntries);
+                Collections.sort(byOffset, new Comparator<CdEntry>() {
+                    @Override
+                    public int compare(CdEntry a, CdEntry b) {
+                        return Long.compare(a.localOffset, b.localOffset);
+                    }
+                });
+                long prevEnd = -1;
+                for (CdEntry cur : byOffset) {
+                    if (cur.localOffset < prevEnd) {
+                        zipOverlapTrick = true;
+                        zipOverlapSample = cur.name;
+                        break;
+                    }
+                    long localHeaderSize = readLocalHeaderTotalSize(raf, cur);
+                    long entryEnd = cur.localOffset + localHeaderSize + cur.compSize;
+                    if (entryEnd > prevEnd) {
+                        prevEnd = entryEnd;
+                    }
+                }
+            }
+
             double protoEntropy = -1.0;
-            if (computePayloadEntropy && largeProtoAsset != null) {
-                byte[] sample = readEntrySample(
-                    apkFile, raf, largeProtoAsset, largeProtoMethod, largeProtoLocalOffset, largeProtoCompSize
-                );
+            if (computePayloadEntropy && largeProtoEntry != null) {
+                byte[] sample = readEntryBytesRaw(apkFile, raf, largeProtoEntry, ENTROPY_SAMPLE_BYTES);
                 if (sample != null && sample.length > 0) {
                     protoEntropy = shannonEntropy(sample, sample.length);
                 }
@@ -418,10 +766,8 @@ public final class ApkStructureRules {
             String disguisedAsset = null;
             long disguisedSize = 0;
             double disguisedEntropy = -1.0;
-            if (computePayloadEntropy && candidateAsset != null) {
-                byte[] sample = readEntrySample(
-                    apkFile, raf, candidateAsset, candidateMethod, candidateLocalOffset, candidateCompSize
-                );
+            if (computePayloadEntropy && candidateEntry != null) {
+                byte[] sample = readEntryBytesRaw(apkFile, raf, candidateEntry, ENTROPY_SAMPLE_BYTES);
                 if (sample != null && sample.length >= 1024 && !hasBenignFileMagic(sample)) {
                     double h = shannonEntropy(sample, sample.length);
                     if (h >= 7.75) {
@@ -432,22 +778,55 @@ public final class ApkStructureRules {
                 }
             }
 
-            // Extension-spoofing / polyglot check: detects .apk/.dex/.so or encrypted blobs renamed to .png/.jpg/.ttf/.pdf
+            // Single-byte XOR'd DEX/APK + small encrypted assets (20 KB – 150 KB, entropy >= 7.65)
+            String xorPayloadAsset = null;
+            String xorPayloadDetail = null;
+            String smallEncryptedAsset = null;
+            double smallEncryptedEntropy = -1.0;
+            if (computePayloadEntropy && !xorAndSmallCandidates.isEmpty()) {
+                Collections.sort(xorAndSmallCandidates, new Comparator<CdEntry>() {
+                    @Override
+                    public int compare(CdEntry a, CdEntry b) {
+                        return Long.compare(b.uncompSize, a.uncompSize);
+                    }
+                });
+                int limit = Math.min(xorAndSmallCandidates.size(), 16);
+                for (int i = 0; i < limit; i++) {
+                    CdEntry ce = xorAndSmallCandidates.get(i);
+                    byte[] sample = readEntryBytesRaw(apkFile, raf, ce, ENTROPY_SAMPLE_BYTES);
+                    if (sample == null || sample.length < 16) continue;
+                    if (xorPayloadAsset == null) {
+                        String xorHit = detectSingleByteXorExecutable(sample);
+                        if (xorHit != null) {
+                            xorPayloadAsset = ce.name;
+                            xorPayloadDetail = "فایل «" + ce.name + "» حاوی " + xorHit + " است که با XOR تک‌بایتی پنهان شده!";
+                        }
+                    }
+                    if (smallEncryptedAsset == null && ce.uncompSize >= 20_000 && ce.uncompSize < 150_000
+                        && !hasBenignFileMagic(sample) && sample.length >= 1024) {
+                        double h = shannonEntropy(sample, sample.length);
+                        if (h >= 7.65) {
+                            smallEncryptedAsset = ce.name;
+                            smallEncryptedEntropy = h;
+                        }
+                    }
+                }
+            }
+
+            // Extension-spoofing / polyglot check
             String spoofedMediaAsset = null;
             String spoofedMediaDetail = null;
             if (computePayloadEntropy && !mediaCandidates.isEmpty()) {
-                Collections.sort(mediaCandidates, new java.util.Comparator<MediaEntry>() {
+                Collections.sort(mediaCandidates, new Comparator<CdEntry>() {
                     @Override
-                    public int compare(MediaEntry a, MediaEntry b) {
+                    public int compare(CdEntry a, CdEntry b) {
                         return Long.compare(b.uncompSize, a.uncompSize);
                     }
                 });
                 int limit = Math.min(mediaCandidates.size(), 12);
                 for (int i = 0; i < limit; i++) {
-                    MediaEntry me = mediaCandidates.get(i);
-                    byte[] sample = readEntrySample(
-                        apkFile, raf, me.name, me.method, me.localOffset, me.compSize
-                    );
+                    CdEntry me = mediaCandidates.get(i);
+                    byte[] sample = readEntryBytesRaw(apkFile, raf, me, ENTROPY_SAMPLE_BYTES);
                     if (sample == null || sample.length < 16) continue;
                     String execKind = detectExecutableMagic(sample);
                     if (execKind != null) {
@@ -471,6 +850,144 @@ public final class ApkStructureRules {
                 }
             }
 
+            // Fake .so native library masquerading check (non-ELF payload hidden under lib/*/*.so)
+            // Fast-path: read only 64 bytes first to confirm \x7fELF without heavy flash I/O
+            if (computePayloadEntropy && !nativeLibCandidates.isEmpty()) {
+                int libLimit = Math.min(nativeLibCandidates.size(), 16);
+                for (int i = 0; i < libLimit; i++) {
+                    CdEntry ne = nativeLibCandidates.get(i);
+                    byte[] head = readEntryBytesRaw(apkFile, raf, ne, 64);
+                    if (head == null || head.length < 4) continue;
+                    if ((head[0] & 0xFF) == 0x7F && head[1] == 'E' && head[2] == 'L' && head[3] == 'F') {
+                        continue;
+                    }
+                    byte[] sample = readEntryBytesRaw(apkFile, raf, ne, ENTROPY_SAMPLE_BYTES);
+                    if (sample == null || sample.length < 16) continue;
+                    String execKind = detectExecutableMagic(sample);
+                    if (execKind != null) {
+                        if (spoofedMediaAsset == null) {
+                            spoofedMediaAsset = ne.name;
+                            spoofedMediaDetail = "فایل کتابخانهٔ جعلی «" + ne.name + "» هدر ELF ندارد و در واقع یک " + execKind + " مخفی است!";
+                        }
+                        continue;
+                    }
+                    if (xorPayloadAsset == null) {
+                        String xorHit = detectSingleByteXorExecutable(sample);
+                        if (xorHit != null) {
+                            xorPayloadAsset = ne.name;
+                            xorPayloadDetail = "فایل کتابخانهٔ جعلی «" + ne.name + "» حاوی " + xorHit + " مخفی‌شده با XOR تک‌بایتی است!";
+                            continue;
+                        }
+                    }
+                    if (spoofedMediaAsset == null && ne.uncompSize >= 20_000 && !hasBenignFileMagic(sample) && sample.length >= 1024) {
+                        double h = shannonEntropy(sample, sample.length);
+                        if (h >= 7.75) {
+                            spoofedMediaAsset = ne.name;
+                            spoofedMediaDetail = String.format(
+                                Locale.ROOT,
+                                "فایل «%s» با پسوند .so هدر ELF ندارد و حاوی دادهٔ رمزنگاری‌شده (انتروپی %.2f/8.0) است!",
+                                ne.name,
+                                h
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Offline Velora/Vision AES-256-CTR config decryption (works even on DEFLATED + fake-encrypted assets!)
+            String veloraDecC2 = null;
+            String veloraDecVpnC2 = null;
+            boolean veloraDataOk = false;
+            if (ddEntry != null && ddEntry.uncompSize > 0 && ddEntry.uncompSize <= MAX_CONFIG_ASSET_BYTES) {
+                byte[] ddBytes = readEntryBytesRaw(apkFile, raf, ddEntry, MAX_CONFIG_ASSET_BYTES);
+                String plain = decryptVeloraConfigAsset(ddBytes, false);
+                if (plain != null) veloraDecC2 = defangConfigDomain(plain);
+            }
+            if (ddvEntry != null && ddvEntry.uncompSize > 0 && ddvEntry.uncompSize <= MAX_CONFIG_ASSET_BYTES) {
+                byte[] ddvBytes = readEntryBytesRaw(apkFile, raf, ddvEntry, MAX_CONFIG_ASSET_BYTES);
+                String plain = decryptVeloraConfigAsset(ddvBytes, false);
+                if (plain != null) veloraDecVpnC2 = defangConfigDomain(plain);
+            }
+            if (dataEntry != null && dataEntry.uncompSize > 0 && dataEntry.uncompSize <= MAX_CONFIG_ASSET_BYTES) {
+                byte[] dataBytes = readEntryBytesRaw(apkFile, raf, dataEntry, MAX_CONFIG_ASSET_BYTES);
+                veloraDataOk = decryptVeloraConfigAsset(dataBytes, true) != null;
+            }
+
+            // Plaintext malicious Firebase project ID scan inside resources.arsc (bypasses DEX packers)
+            String maliciousFirebase = null;
+            if (computePayloadEntropy && arscEntry != null) {
+                maliciousFirebase = scanMaliciousFirebaseInArsc(apkFile, raf, arscEntry);
+            }
+
+            // Static Iranian malware family signatures (MALVORA malvora.yar — CC BY 4.0)
+            String appCfgText = null;
+            if (appConfigEntry != null && appConfigEntry.uncompSize > 0 && appConfigEntry.uncompSize <= 8192) {
+                byte[] cfgBytes = readEntryBytesRaw(apkFile, raf, appConfigEntry, 8192);
+                if (cfgBytes != null) appCfgText = new String(cfgBytes, StandardCharsets.UTF_8);
+            }
+            String dexAscii = null;
+            String dexUtf8 = null;
+            if (computePayloadEntropy && !dexEntries.isEmpty()) {
+                Collections.sort(dexEntries, new Comparator<CdEntry>() {
+                    @Override
+                    public int compare(CdEntry a, CdEntry b) {
+                        int lenCmp = Integer.compare(a.name.length(), b.name.length());
+                        return lenCmp != 0 ? lenCmp : a.name.compareTo(b.name);
+                    }
+                });
+                ByteArrayOutputStream dexAll = new ByteArrayOutputStream();
+                int dexLimit = Math.min(dexEntries.size(), 12);
+                int remainingBudget = MAX_DEX_SCAN_BYTES;
+                for (int i = 0; i < dexLimit && remainingBudget > 0; i++) {
+                    CdEntry de = dexEntries.get(i);
+                    if (de.uncompSize <= 0) continue;
+                    int cap = Math.min(256 * 1024, remainingBudget);
+                    byte[] dexBytes = readEntryBytesRaw(apkFile, raf, de, cap);
+                    if (dexBytes != null && dexBytes.length > 0) {
+                        int take = Math.min(dexBytes.length, remainingBudget);
+                        dexAll.write(dexBytes, 0, take);
+                        remainingBudget -= take;
+                    }
+                }
+                if (dexAll.size() > 0) {
+                    byte[] combined = dexAll.toByteArray();
+                    dexAscii = new String(combined, StandardCharsets.ISO_8859_1);
+                    dexUtf8 = new String(combined, StandardCharsets.UTF_8);
+                }
+            }
+
+            boolean hasDynamicDexLoading = dexAscii != null
+                && (dexAscii.contains("dalvik/system/DexClassLoader")
+                    || dexAscii.contains("InMemoryDexClassLoader")
+                    || dexAscii.contains("dalvik/system/DexFile"));
+            boolean hasAntiAnalysisCues = dexAscii != null
+                && countContains(
+                    dexAscii,
+                    "XposedBridge", "TracerPid", "isDebuggerConnected", "frida",
+                    "ro.kernel.qemu", "vbox86", "genymotion", "/sbin/.magisk"
+                ) >= 2;
+
+            String[] famMatch = matchMalvoraFamily(
+                veloraDecC2 != null || veloraDecVpnC2 != null || veloraDataOk,
+                ddEntry != null && ddvEntry != null,
+                appCfgText,
+                hasAnyAssetsProto,
+                hasVeloraNovaLib,
+                hasFunytunPayload,
+                hasAssetsUrlTxt && hasAssetsPortTxt,
+                dexAscii,
+                dexUtf8
+            );
+
+            if (embeddedDropperAsset == null && sdkEmbeddedModule != null) {
+                boolean suspiciousContext = (classesDexSize > 0 && classesDexSize < 1_000_000)
+                    || fakeEncrypted || zipOverlapTrick || hasVeloraNovaLib
+                    || maliciousFirebase != null || famMatch != null;
+                if (suspiciousContext) {
+                    embeddedDropperAsset = sdkEmbeddedModule;
+                }
+            }
+
             return new ZipInspection(
                 parsedEntries > 0,
                 fakeEncrypted,
@@ -486,7 +1003,23 @@ public final class ApkStructureRules {
                 disguisedEntropy,
                 spoofedMediaAsset,
                 spoofedMediaDetail,
-                embeddedScrcpyAsset
+                embeddedScrcpyAsset,
+                zipOverlapTrick,
+                zipOverlapSample,
+                signatureKillerEntry,
+                xorPayloadAsset,
+                xorPayloadDetail,
+                smallEncryptedAsset,
+                smallEncryptedEntropy,
+                packerNativeLib,
+                hasVeloraNovaLib,
+                veloraDecC2,
+                veloraDecVpnC2,
+                maliciousFirebase,
+                famMatch != null ? famMatch[0] : null,
+                famMatch != null ? famMatch[1] : null,
+                hasDynamicDexLoading,
+                hasAntiAnalysisCues
             );
         } catch (IOException | RuntimeException e) {
             return ZipInspection.empty();
@@ -494,9 +1027,302 @@ public final class ApkStructureRules {
     }
 
     /**
-     * Detects embedded scrcpy / local-ADB screen-mirroring payloads observed in TZRat
-     * (silent live screen capture without status-bar indicator).
+     * Attempts to decrypt a Velora/Vision config asset (dd.txt, ddv.txt, data.txt) using the
+     * family-wide AES-256-CTR key recovered by MALVORA / Webamooz. Returns null if not Velora-encrypted.
      */
+    public static String decryptVeloraConfigAsset(byte[] fileBytes, boolean isJsonData) {
+        if (fileBytes == null || fileBytes.length < 4 || VELORA_AES_KEY == null || VELORA_CTR_IV == null) {
+            return null;
+        }
+        String asAscii = new String(fileBytes, StandardCharsets.US_ASCII).trim();
+        byte[] cipherBytes = SignedRulesVerifier.decodeBase64(asAscii);
+        if (cipherBytes == null || cipherBytes.length < 4) {
+            cipherBytes = fileBytes;
+        }
+        try {
+            Cipher cipher = Cipher.getInstance("AES/CTR/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(VELORA_AES_KEY, "AES"), new IvParameterSpec(VELORA_CTR_IV));
+            byte[] plain = cipher.doFinal(cipherBytes);
+            if (plain.length < 4 || plain.length > 512) return null;
+            for (byte b : plain) {
+                int v = b & 0xFF;
+                boolean ok = (v >= 0x20 && v <= 0x7E) || v == '\r' || v == '\n' || v == '\t';
+                if (!ok) return null;
+            }
+            String txt = new String(plain, StandardCharsets.UTF_8).trim();
+            if (isJsonData) {
+                return (txt.contains("{") || txt.contains("port_id")) ? txt : null;
+            }
+            return (txt.contains(".") && !txt.contains(" ")) ? txt : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String defangConfigDomain(String plain) {
+        String s = plain.replace("https://", "").replace("http://", "").trim();
+        int slash = s.indexOf('/');
+        if (slash > 0) s = s.substring(0, slash);
+        return s.replace(".", "[.]");
+    }
+
+    private static String detectSingleByteXorExecutable(byte[] b) {
+        if (b == null || b.length < 16) return null;
+        int first = b[0] & 0xFF;
+        int kDex = first ^ 'd';
+        if (kDex != 0
+            && ((b[1] & 0xFF) ^ kDex) == 'e'
+            && ((b[2] & 0xFF) ^ kDex) == 'x'
+            && ((b[3] & 0xFF) ^ kDex) == '\n'
+            && ((b[4] & 0xFF) ^ kDex) == '0'
+            && ((b[5] & 0xFF) ^ kDex) == '3'
+            && ((b[6] & 0xFF) ^ kDex) >= '0' && ((b[6] & 0xFF) ^ kDex) <= '9'
+            && ((b[7] & 0xFF) ^ kDex) == 0) {
+            return String.format(Locale.ROOT, "کد اجرایی DEX (کلید XOR=0x%02x)", kDex);
+        }
+        int kZip = first ^ 'P';
+        if (kZip != 0
+            && ((b[1] & 0xFF) ^ kZip) == 'K'
+            && ((b[2] & 0xFF) ^ kZip) == 3
+            && ((b[3] & 0xFF) ^ kZip) == 4
+            && (((b[4] & 0xFF) ^ kZip) <= 63)
+            && ((b[5] & 0xFF) ^ kZip) == 0) {
+            return String.format(Locale.ROOT, "فایل ZIP/APK (کلید XOR=0x%02x)", kZip);
+        }
+        return null;
+    }
+
+    private static boolean isKnownPackerLib(String lowerBaseName) {
+        for (String prefix : PACKER_LIB_PREFIXES) {
+            if (lowerBaseName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String scanMaliciousFirebaseInArsc(File apkFile, RandomAccessFile raf, CdEntry arscEntry) {
+        byte[] raw = readEntryBytesRaw(apkFile, raf, arscEntry, MAX_ARSC_SCAN_BYTES);
+        if (raw == null || raw.length < 16) return null;
+        // Scan in bounded windows with overlap so peak heap stays low even on multi-MB resources.arsc
+        int chunk = 65536;
+        int overlap = 128;
+        int off = 0;
+        while (off < raw.length) {
+            int end = Math.min(raw.length, off + chunk);
+            String slice = new String(raw, off, end - off, StandardCharsets.ISO_8859_1);
+            String hit = MalvoraThreatFeed.matchFirebaseProject(slice);
+            if (hit != null) return hit;
+            if (end >= raw.length) break;
+            off = Math.max(off + 1, end - overlap);
+        }
+        return null;
+    }
+
+    private static String[] matchMalvoraFamily(
+        boolean veloraDecrypted,
+        boolean hasDdAndDdv,
+        String appCfgText,
+        boolean hasAnyAssetsProto,
+        boolean hasVeloraNovaLib,
+        boolean hasFunytunPayload,
+        boolean hasUrlAndPortTxt,
+        String dexAscii,
+        String dexUtf8
+    ) {
+        // 1. Velora / Vision
+        boolean cfgVelora = appCfgText != null
+            && (appCfgText.contains("runtime.fingerprint=") || appCfgText.contains("config.format=runtime-properties"))
+            && (hasAnyAssetsProto || hasVeloraNovaLib);
+        boolean dexVelora = false;
+        if (dexAscii != null) {
+            int pHits = countContains(dexAscii, "/GetSettings", "/SendData", "/UploadFile");
+            int sHits = countContains(
+                dexAscii, "offmode_phone", "offmode_pattern", "vpn_domain",
+                "use_socket", "START_AUTO_SMS", "NEW_SMS_EVENT", "FETCH_DOMAIN"
+            );
+            boolean cryptoKeySig = dexAscii.contains("23456789ABCDEFGHJKLMNPQRSTUVWXYZ")
+                && sHits >= 2
+                && (dexAscii.contains("io.bitpin.app") || dexAscii.contains("market.nobitex"));
+            dexVelora = (dexAscii.contains("com/velora/cloud/rpc") && dexAscii.contains("application/protobuf"))
+                || (pHits >= 2 && sHits >= 2)
+                || cryptoKeySig;
+        }
+        if (veloraDecrypted || cfgVelora || hasDdAndDdv || dexVelora) {
+            return new String[]{
+                "Velora/Vision",
+                "نشانهٔ ساختاری بدافزار سرقت پیامک بانکی Velora / Vision (منبع الگوریتم: MALVORA / Webamooz)"
+            };
+        }
+
+        // 2. funytun
+        boolean dexFunytun = false;
+        if (dexAscii != null) {
+            int ipHits = countContains(dexAscii, "188.114.96.", "188.114.97.", "188.114.98.", "188.114.99.", "162.159.135.");
+            dexFunytun = dexAscii.contains("com.money.funytun")
+                || (dexAscii.contains("ipify.ir") && ipHits >= 3);
+        }
+        if (hasFunytunPayload || dexFunytun) {
+            return new String[]{
+                "funytun",
+                "نشانهٔ ساختاری بدافزار سرقت پیامک funytun (منبع الگوریتم: MALVORA / Webamooz)"
+            };
+        }
+
+        if (dexAscii == null) return null;
+        String dexLower = dexAscii.toLowerCase(Locale.ROOT);
+        String safeUtf8 = dexUtf8 == null ? "" : dexUtf8;
+
+        // 3. Zirex (Dolatyar)
+        int zcHits = countContains(dexAscii, "com/zirex/", "ZirexAppCore", "BackgroundCommandWorker", "HourlyWakeWorker");
+        int zsHits = countContains(dexAscii, "cmd_router", "offmodeoff", "cardnumbers", "banksms", "changeicon", "emulator_score");
+        if (zcHits >= 2 || zsHits >= 4 || (dexAscii.contains("ipnumberia.com/api/ip") && zsHits >= 2)) {
+            return new String[]{
+                "Zirex",
+                "نشانهٔ ساختاری RAT بانکی Zirex / دولت‌یار (منبع الگوریتم: MALVORA / Webamooz)"
+            };
+        }
+
+        // 4. CatX builder
+        boolean hasB4a = dexAscii.contains("anywheresoftware.b4a");
+        if (dexLower.contains("gallerycatx") || (hasB4a && dexLower.contains("catx") && dexAscii.contains("/Received.php"))) {
+            return new String[]{
+                "CatX",
+                "نشانهٔ ساختاری بیلدر بدافزار CatX (منبع الگوریتم: MALVORA / Webamooz)"
+            };
+        }
+
+        // 5. Lebeka (B4A)
+        if (hasB4a && (hasUrlAndPortTxt || dexLower.contains("lebeka")
+            || (dexAscii.contains("raw.githubusercontent.com") && safeUtf8.contains("ابلاغیه"))
+            || (dexAscii.contains("github.io") && dexAscii.contains("dm.txt")))) {
+            return new String[]{
+                "Lebeka",
+                "نشانهٔ ساختاری بدافزار ابلاغیه/پیامک Lebeka (B4A) (منبع الگوریتم: MALVORA / Webamooz)"
+            };
+        }
+
+        // 6. Spider RAT
+        if (dexAscii.contains("com.spider.legend") || dexLower.contains("spiderlegend")
+            || (dexAscii.contains("/rat/") && dexAscii.contains("/data/") && dexAscii.contains("FirebaseMessaging")
+                && (hasB4a || dexLower.contains("spider")))) {
+            return new String[]{
+                "Spider RAT",
+                "نشانهٔ ساختاری بدافزار کنترل از راه دور Spider RAT (منبع الگوریتم: MALVORA / Webamooz)"
+            };
+        }
+
+        // 7. Known MALVORA Telegram exfiltration bot IDs
+        String tgBot = MalvoraThreatFeed.matchTelegramExfilBot(dexAscii);
+        if (tgBot != null) {
+            return new String[]{
+                "Telegram-Exfil-Bot",
+                "شناسهٔ ربات تلگرام سرقت اطلاعات ثبت‌شده در MALVORA (" + tgBot + ")"
+            };
+        }
+
+        // 8. Generic Persian SMS stealer using Telegram Bot API (MALVORA_Persian_SMS_stealer_generic)
+        if (dexAscii.contains("api.telegram.org/bot")
+            && (dexAscii.contains("sendMessage") || dexAscii.contains("sendDocument"))
+            && (dexAscii.contains("android.provider.Telephony.SMS_RECEIVED") || dexAscii.contains("RECEIVE_SMS"))
+            && containsAnyPersianLure(safeUtf8)) {
+            return new String[]{
+                "Persian-Telegram-SMS-Stealer",
+                "الگوی عمومی بدافزار سرقت پیامک فارسی با ارسال به ربات تلگرام (MALVORA YARA)"
+            };
+        }
+
+        return null;
+    }
+
+    private static boolean containsAnyPersianLure(String utf8Text) {
+        for (int i = 0; i < PERSIAN_TELEGRAM_STEALER_LURES.length; i++) {
+            if (utf8Text.contains(PERSIAN_TELEGRAM_STEALER_LURES[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Scans internal DEX, native .so, and .proto component SHA-256 digests directly through the raw
+     * Central Directory + raw-DEFLATE reader so fake ZIP encryption bits (0x0001) cannot evade checks.
+     */
+    public static String scanInternalKnownMalwareComponentsRaw(File apkFile) {
+        if (apkFile == null || !apkFile.isFile() || !apkFile.canRead()) return null;
+        try (RandomAccessFile raf = new RandomAccessFile(apkFile, "r")) {
+            byte[] cd = readCentralDirectoryBytes(raf);
+            if (cd == null) return null;
+            int pos = 0;
+            int checked = 0;
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            while (pos + 46 <= cd.length && checked < 48) {
+                if (readIntLE(cd, pos) != SIG_CEN) break;
+                int method = readShortLE(cd, pos + 10);
+                long compSize = readUIntLE(cd, pos + 20);
+                long uncompSize = readUIntLE(cd, pos + 24);
+                int nameLen = readShortLE(cd, pos + 28);
+                int extraLen = readShortLE(cd, pos + 30);
+                int commentLen = readShortLE(cd, pos + 32);
+                long localOffset = readUIntLE(cd, pos + 42);
+                int next = pos + 46 + nameLen + extraLen + commentLen;
+                if (next > cd.length) break;
+
+                String name = new String(cd, pos + 46, nameLen, StandardCharsets.UTF_8);
+                boolean relevant = ROOT_DEX_PATTERN.matcher(name).matches()
+                    || (name.startsWith("lib/") && name.endsWith(".so"))
+                    || (name.startsWith("assets/") && name.endsWith(".proto"));
+                if (relevant && uncompSize > 0 && uncompSize <= 2L * 1024L * 1024L) {
+                    checked++;
+                    CdEntry ce = new CdEntry(name, name.toLowerCase(Locale.ROOT), method, localOffset, compSize, uncompSize, nameLen, extraLen);
+                    byte[] raw = readEntryBytesRaw(apkFile, raf, ce, 2 * 1024 * 1024);
+                    if (raw != null && raw.length > 0) {
+                        md.reset();
+                        byte[] digest = md.digest(raw);
+                        StringBuilder hex = new StringBuilder(digest.length * 2);
+                        for (byte b : digest) {
+                            hex.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+                        }
+                        String hit = matchKnownMalwareComponentSha256(hex.toString());
+                        if (hit != null) {
+                            return hit + " (" + name + ")";
+                        }
+                    }
+                }
+                pos = next;
+            }
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static int countContains(String haystack, String... needles) {
+        int c = 0;
+        for (String n : needles) {
+            if (haystack.contains(n)) c++;
+        }
+        return c;
+    }
+
+    private static long readLocalHeaderTotalSize(RandomAccessFile raf, CdEntry entry) {
+        try {
+            if (entry.localOffset >= 0 && entry.localOffset + 30 <= raf.length()) {
+                byte[] loc = new byte[30];
+                raf.seek(entry.localOffset);
+                raf.readFully(loc);
+                if (readIntLE(loc, 0) == SIG_LOC) {
+                    int nLen = readShortLE(loc, 26);
+                    int eLen = readShortLE(loc, 28);
+                    return 30L + nLen + eLen;
+                }
+            }
+        } catch (IOException ignored) {
+            // Fall back to CD lengths
+        }
+        return 30L + entry.cdNameLen + entry.cdExtraLen;
+    }
+
     private static boolean isEmbeddedScrcpyEntry(String lowerName) {
         int slash = lowerName.lastIndexOf('/');
         String base = slash >= 0 ? lowerName.substring(slash + 1) : lowerName;
@@ -512,11 +1338,18 @@ public final class ApkStructureRules {
         return false;
     }
 
+    private static boolean isKnownBenignSdkModule(String lowerName) {
+        return "assets/audience_network/classes.dex".equals(lowerName)
+            || (lowerName.startsWith("assets/chimera-modules/") && lowerName.endsWith(".apk"));
+    }
+
     private static boolean isBenignAssetExtension(String lowerName) {
+        if (lowerName.startsWith("assets/juspay/") && lowerName.endsWith(".jsa")) {
+            return true;
+        }
         int dot = lowerName.lastIndexOf('.');
         if (dot < 0) return false;
-        String ext = lowerName.substring(dot);
-        return BENIGN_ASSET_EXTENSIONS.contains(ext);
+        return BENIGN_ASSET_EXTENSIONS.contains(lowerName.substring(dot));
     }
 
     private static boolean isStrictMagicCheckedExtension(String lowerName) {
@@ -566,73 +1399,113 @@ public final class ApkStructureRules {
         return true;
     }
 
-    private static final class MediaEntry {
+    private static final class CdEntry {
         final String name;
         final String lowerName;
-        final long uncompSize;
         final int method;
         final long localOffset;
         final long compSize;
+        final long uncompSize;
+        final int cdNameLen;
+        final int cdExtraLen;
 
-        MediaEntry(String name, String lowerName, long uncompSize, int method, long localOffset, long compSize) {
+        CdEntry(String name, String lowerName, int method, long localOffset, long compSize, long uncompSize, int cdNameLen, int cdExtraLen) {
             this.name = name;
             this.lowerName = lowerName;
-            this.uncompSize = uncompSize;
             this.method = method;
             this.localOffset = localOffset;
             this.compSize = compSize;
+            this.uncompSize = uncompSize;
+            this.cdNameLen = cdNameLen;
+            this.cdExtraLen = cdExtraLen;
         }
     }
 
     private static boolean hasBenignFileMagic(byte[] b) {
         if (b == null || b.length < 12) return false;
-        // ZIP / PK
         if (b[0] == 'P' && b[1] == 'K' && (b[2] == 3 || b[2] == 5)) return true;
-        // PNG
         if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return true;
-        // JPEG
         if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) return true;
-        // PDF
         if (b[0] == '%' && b[1] == 'P' && b[2] == 'D' && b[3] == 'F') return true;
-        // GZIP
         if ((b[0] & 0xFF) == 0x1F && (b[1] & 0xFF) == 0x8B) return true;
-        // RIFF / WEBP / WAV
         if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F') return true;
-        // OGG
         if (b[0] == 'O' && b[1] == 'g' && b[2] == 'g' && b[3] == 'S') return true;
-        // SQLite
         if (b[0] == 'S' && b[1] == 'Q' && b[2] == 'L' && b[3] == 'i' && b[4] == 't' && b[5] == 'e') return true;
-        // ELF
         if ((b[0] & 0xFF) == 0x7F && b[1] == 'E' && b[2] == 'L' && b[3] == 'F') return true;
-        // TTF/OTF
         if (b[0] == 0x00 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return true;
         if (b[0] == 'O' && b[1] == 'T' && b[2] == 'T' && b[3] == 'O') return true;
+        // Android ART Baseline Profiles (pro\0 / prm\0)
+        if (b[0] == 'p' && b[1] == 'r' && (b[2] == 'o' || b[2] == 'm') && b[3] == 0) return true;
         return false;
     }
 
-    private static byte[] readEntrySample(
-        File apkFile,
-        RandomAccessFile raf,
-        String entryName,
-        int method,
-        long localHeaderOffset,
-        long compSize
-    ) {
-        if (method == 0 && localHeaderOffset >= 0) {
+    /**
+     * Reads up to maxBytes from either STORED (method 0) OR DEFLATED (method 8) ZIP entries
+     * straight from RandomAccessFile, bypassing fake 0x0001 encryption flags and overlapping headers.
+     */
+    private static byte[] readEntryBytesRaw(File apkFile, RandomAccessFile raf, CdEntry entry, int maxBytes) {
+        if (entry == null || maxBytes <= 0) return null;
+        if (entry.localOffset >= 0) {
             try {
                 byte[] loc = new byte[30];
-                raf.seek(localHeaderOffset);
+                raf.seek(entry.localOffset);
                 raf.readFully(loc);
                 if (readIntLE(loc, 0) == SIG_LOC) {
                     int nLen = readShortLE(loc, 26);
                     int eLen = readShortLE(loc, 28);
-                    long dataPos = localHeaderOffset + 30L + nLen + eLen;
-                    int toRead = (int) Math.min(compSize, ENTROPY_SAMPLE_BYTES);
-                    if (toRead > 0 && dataPos + toRead <= raf.length()) {
-                        byte[] buf = new byte[toRead];
-                        raf.seek(dataPos);
-                        raf.readFully(buf);
-                        return buf;
+                    long dataPos = entry.localOffset + 30L + nLen + eLen;
+                    long avail = raf.length() - dataPos;
+                    if (avail > 0 && entry.compSize > 0) {
+                        if (entry.method == 0) {
+                            int toRead = (int) Math.min(Math.min(entry.compSize, avail), maxBytes);
+                            if (toRead > 0) {
+                                byte[] buf = new byte[toRead];
+                                raf.seek(dataPos);
+                                raf.readFully(buf);
+                                return buf;
+                            }
+                        } else if (entry.method == 8) {
+                            long maxComp = Math.min(
+                                Math.min(entry.compSize, avail),
+                                Math.min(4L * 1024L * 1024L, Math.max(64L * 1024L, (long) maxBytes * 4L))
+                            );
+                            if (maxComp > 0) {
+                                raf.seek(dataPos);
+                                Inflater inf = new Inflater(true);
+                                try {
+                                    ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 8192));
+                                    byte[] inBuf = new byte[16384];
+                                    byte[] outBuf = new byte[Math.min(8192, Math.max(256, maxBytes))];
+                                    long compRemaining = maxComp;
+                                    while (!inf.finished() && out.size() < maxBytes) {
+                                        if (inf.needsInput()) {
+                                            if (compRemaining <= 0) break;
+                                            int want = (int) Math.min(inBuf.length, compRemaining);
+                                            int nRead = raf.read(inBuf, 0, want);
+                                            if (nRead <= 0) break;
+                                            compRemaining -= nRead;
+                                            inf.setInput(inBuf, 0, nRead);
+                                        }
+                                        int allow = Math.min(outBuf.length, maxBytes - out.size());
+                                        int got = inf.inflate(outBuf, 0, allow);
+                                        if (got > 0) {
+                                            out.write(outBuf, 0, got);
+                                        } else if (inf.needsDictionary()) {
+                                            break;
+                                        } else if (!inf.needsInput() && !inf.finished()) {
+                                            break;
+                                        }
+                                    }
+                                    if (out.size() > 0) {
+                                        return out.toByteArray();
+                                    }
+                                } catch (DataFormatException ignored) {
+                                    // Fall through to ZipFile
+                                } finally {
+                                    inf.end();
+                                }
+                            }
+                        }
                     }
                 }
             } catch (IOException ignored) {
@@ -640,18 +1513,16 @@ public final class ApkStructureRules {
             }
         }
         try (ZipFile zf = new ZipFile(apkFile)) {
-            ZipEntry ze = zf.getEntry(entryName);
+            ZipEntry ze = zf.getEntry(entry.name);
             if (ze != null) {
                 try (InputStream in = zf.getInputStream(ze)) {
-                    byte[] buf = new byte[ENTROPY_SAMPLE_BYTES];
-                    int total = 0;
+                    byte[] buf = new byte[Math.min(maxBytes, 65536)];
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
                     int r;
-                    while (total < buf.length && (r = in.read(buf, total, buf.length - total)) > 0) {
-                        total += r;
+                    while (out.size() < maxBytes && (r = in.read(buf, 0, Math.min(buf.length, maxBytes - out.size()))) > 0) {
+                        out.write(buf, 0, r);
                     }
-                    if (total > 0) {
-                        return total == buf.length ? buf : Arrays.copyOf(buf, total);
-                    }
+                    if (out.size() > 0) return out.toByteArray();
                 }
             }
         } catch (IOException | RuntimeException ignored) {
@@ -660,10 +1531,6 @@ public final class ApkStructureRules {
         return null;
     }
 
-    /**
-     * Computes Shannon entropy in bits per byte [0.0, 8.0].
-     * Encrypted/compressed random payloads typically score >= 7.5 (Velora state-filter.proto = ~8.0).
-     */
     public static double shannonEntropy(byte[] data, int len) {
         if (data == null || len <= 0) return 0.0;
         int n = Math.min(len, data.length);

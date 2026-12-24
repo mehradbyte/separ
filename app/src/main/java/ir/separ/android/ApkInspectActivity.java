@@ -260,7 +260,12 @@ public final class ApkInspectActivity extends Activity {
                     }
                 }
             } catch (IOException | RuntimeException e) {
-                return InspectionReport.error("این فایل یک بستهٔ ZIP/APK/XAPK/APKS معتبر نیست یا ساختار آن خراب/رمزدار است.");
+                // Hole #9 fix: fall back to raw Central Directory when fake encryption / overlapping headers break ZipFile
+                List<String> rawEntries = ApkStructureRules.listEntryNamesRaw(topFile, ArchiveInspectRules.MAX_ARCHIVE_ENTRIES);
+                if (rawEntries.isEmpty()) {
+                    return InspectionReport.error("این فایل یک بستهٔ ZIP/APK/XAPK/APKS معتبر نیست یا ساختار آن خراب/رمزدار است.");
+                }
+                entryNames.addAll(rawEntries);
             }
 
             ArchiveInspectRules.ArchiveKind kind = ArchiveInspectRules.classifyArchiveEntries(entryNames);
@@ -549,7 +554,7 @@ public final class ApkInspectActivity extends Activity {
         boolean hasExcludeFromRecents = false;
         boolean activityChromeCloak = false;
         boolean activitySeparCloak = false;
-        boolean activitySystemCloak = false;
+        boolean activityPopularCloak = false;
         boolean activityHiddenName = false;
 
         Set<String> declaredSet = new HashSet<>();
@@ -595,7 +600,7 @@ public final class ApkInspectActivity extends Activity {
                         String actLabel = actLabelCs.toString();
                         if (AuditRules.isChromeImpersonation(actLabel, pkgName)) activityChromeCloak = true;
                         if (AuditRules.isSeparImpersonation(actLabel, pkgName)) activitySeparCloak = true;
-                        if (AuditRules.isSystemAppImpersonation(actLabel, pkgName)) activitySystemCloak = true;
+                        if (AuditRules.isPopularAppCloaking(actLabel, pkgName)) activityPopularCloak = true;
                         if (act.exported
                             ? AuditRules.hasSuspiciousHiddenNameChars(actLabel)
                             : AuditRules.hasHardHiddenNameChars(actLabel)) {
@@ -618,7 +623,7 @@ public final class ApkInspectActivity extends Activity {
         if (byApk != null) {
             warnings.add("هشدار بحرانی (تطبیق کامل هش فایل): این فایل دقیقاً با نمونهٔ ثبت‌شدهٔ بدافزار یکسان است (" + byApk + ") — هرگز نصب نکن!");
         }
-        String byInternalHash = scanInternalKnownMalwareComponents(temp);
+        String byInternalHash = ApkStructureRules.scanInternalKnownMalwareComponentsRaw(temp);
         if (byInternalHash != null) {
             warnings.add("هشدار بحرانی (تطبیق هش فایل داخلی): بخش داخلی این بسته با جزء ثبت‌شدهٔ بدافزار یکسان است (" + byInternalHash + ").");
         }
@@ -675,8 +680,11 @@ public final class ApkInspectActivity extends Activity {
         if (AuditRules.isChromeImpersonation(rawLabel, pkgName) || activityChromeCloak) {
             warnings.add("هشدار جعل نام کروم: این فایل نام «Chrome» را گذاشته اما مرورگر رسمی گوگل کروم نیست!");
         }
-        if (AuditRules.isSystemAppImpersonation(rawLabel, pkgName) || activitySystemCloak) {
+        if (AuditRules.isSystemAppImpersonation(rawLabel, pkgName)) {
             warnings.add("هشدار جعل برنامهٔ سیستمی: این فایل نام برنامهٔ سیستمی را روی خود گذاشته اما رسمی نیست!");
+        }
+        if (AuditRules.isPopularAppCloaking(rawLabel, pkgName) || activityPopularCloak) {
+            warnings.add("هشدار استتار آیکون (تکنیک changeicon): این فایل نام یک اپ مشهور (YouTube، Telegram، Google یا Samsung) را دارد اما شناسهٔ بستهٔ رسمی آن نیست!");
         }
 
         // 2b. Unified P0.1 Iranian Banking Authenticity Check (identical to DeviceAudit!)
@@ -715,18 +723,52 @@ public final class ApkInspectActivity extends Activity {
             warnings.add("تنظیم پنهان‌شدن از لیست برنامه‌های اخیر در کنار دسترسی حساس.");
         }
 
-        // 5. Byte-level ZIP structural inspection
+        // 5. Byte-level ZIP structural inspection (v1.5.0 MALVORA-hardened)
         ApkStructureRules.ZipInspection zip = ApkStructureRules.inspectApkZip(temp, true);
-        if (customFactoryName != null && (zip.hasSmallStubDex() || zip.hasDisguisedEncryptedAsset()
+        if (customFactoryName != null && (zip.hasSmallStubDex()
+            || (zip.hasDisguisedEncryptedAsset() && (zip.classesDexSize < 1_000_000 || hasSms))
             || zip.hasLargeEncryptedProto() || zip.fakeZipEncryption || zip.hasSpoofedMediaPayload()
+            || zip.zipOverlapTrick || zip.hasXorPayload() || zip.hasVeloraDecryptedConfig()
             || hasSms || zip.nativeSoCount > 0)) {
             warnings.add("استفاده از AppComponentFactory سفارشی در کنار نشانه‌های پکر.");
+        }
+        if (zip.hasVeloraDecryptedConfig()) {
+            StringBuilder c2Msg = new StringBuilder("هشدار بحرانی (رمزگشایی آفلاین کانفیگ Velora/Vision): ");
+            if (zip.veloraDecryptedC2 != null) {
+                c2Msg.append("سرور اصلی ").append(zip.veloraDecryptedC2);
+            }
+            if (zip.veloraDecryptedVpnC2 != null) {
+                if (zip.veloraDecryptedC2 != null) c2Msg.append(" · ");
+                c2Msg.append("سرور جایگزین VPN: ").append(zip.veloraDecryptedVpnC2);
+            }
+            c2Msg.append(" (منبع کلید عمومی: MALVORA / Webamooz)");
+            warnings.add(c2Msg.toString());
+        }
+        if (zip.maliciousFirebaseProject != null) {
+            warnings.add("هشدار بحرانی (پروژهٔ Firebase مخرب در resources.arsc): "
+                + zip.maliciousFirebaseProject + " — حتی در فایل‌های پک‌شده هم قابل شناسایی است (MALVORA / Webamooz).");
+        }
+        if (zip.malvoraFamilyMatch != null && !zip.hasVeloraDecryptedConfig()) {
+            warnings.add("هشدار بحرانی (تشخیص خانوادهٔ بدافزار " + zip.malvoraFamilyMatch + "): "
+                + (zip.malvoraFamilyDetailFa != null ? zip.malvoraFamilyDetailFa : ""));
+        }
+        if (zip.signatureKillerEntry != null) {
+            warnings.add("هشدار بحرانی (ترفند جعل امضا — SignatureKiller): فایل «" + zip.signatureKillerEntry + "» شناسایی شد.");
+        }
+        if (zip.zipOverlapTrick) {
+            warnings.add("هشدار بحرانی (دستکاری ضدآنالیز ZIP Overlap): هم‌پوشانی هدر روی «" + zip.zipOverlapSample + "».");
         }
         if (zip.fakeZipEncryption) {
             warnings.add("دستکاری ضدآنالیز ZIP (بیت رمزنگاری جعلی روی " + zip.encryptedEntrySample + ").");
         }
         if (zip.hasEmbeddedDropperPayload()) {
             warnings.add("فایل نصبی/کد مخفی‌شده داخل بسته (" + zip.embeddedDropperAsset + ") — نشانهٔ قوی دراپر!");
+        }
+        if (zip.hasXorPayload()) {
+            warnings.add("هشدار بحرانی (کد اجرایی مخفی‌شده با XOR): " + zip.xorPayloadDetail);
+        }
+        if (zip.hasVeloraNovaLib) {
+            warnings.add("هشدار بحرانی (کتابخانهٔ ضدتحلیل Velora): فایل بومی libnova*.so داخل بسته پیدا شد.");
         }
         if (zip.hasSpoofedMediaPayload()) {
             warnings.add("هشدار بحرانی (فریب پسوند فایل): " + zip.spoofedMediaDetail);
@@ -741,6 +783,17 @@ public final class ApkInspectActivity extends Activity {
             warnings.add("پایلود رمزنگاری‌شدهٔ مشکوک در assets (" + zip.largeProtoAsset + ").");
         } else if (zip.hasDisguisedEncryptedAsset() && (zip.hasSmallStubDex() || customFactoryName != null || hasSms)) {
             warnings.add("فایل باینری رمزنگاری‌شدهٔ ناشناس در assets/raw (" + zip.disguisedHighEntropyAsset + ").");
+        } else if (zip.smallEncryptedAsset != null && (zip.hasSmallStubDex() || customFactoryName != null || hasSms || hasAccessibilityService || hasDeviceAdmin || hasInstaller || hasOverlay)) {
+            warnings.add("فایل باینری با آنتروپی بالا («" + zip.smallEncryptedAsset + "») در کنار دسترسی حساس یا stub DEX.");
+        }
+        if (zip.packerNativeLib != null) {
+            warnings.add((hasSms || hasAccessibilityService || hasDeviceAdmin || hasInstaller || hasOverlay)
+                ? "هشدار جدی (پکر " + zip.packerNativeLib + " در کنار دسترسی حساس): فایل محافظت/فشرده‌سازی‌شده درخواست دسترسی حساس دارد."
+                : "نشانهٔ پکر/محافظت کد (" + zip.packerNativeLib + ") — به‌تنهایی دلیل قطعی بدافزار نیست اما نیاز به احتیاط دارد.");
+        }
+        if (zip.hasDynamicDexLoading && zip.hasAntiAnalysisCues
+            && (hasSms || hasAccessibilityService || hasDeviceAdmin || hasInstaller || hasOverlay || zip.hasSmallStubDex())) {
+            warnings.add("هشدار جدی (بارگذاری پویا DEX + ضدانالیز در کنار دسترسی حساس): فایل هم‌زمان کد اجرایی پویا (DexClassLoader) و ترفندهای ضدتحلیل دارد.");
         }
 
         String displayLabel = sanitizeDisplayLabel(rawLabel, pkgName);
@@ -772,36 +825,6 @@ public final class ApkInspectActivity extends Activity {
         OfflineThreatList list = SignedRulesStore.loadActiveThreatList(this);
         CheckHistoryRules.Record rec = new CheckHistoryRules.Record(now, category, risk, "FILE_SCAN", action, list.version);
         st.saveHistoryRaw(CheckHistoryRules.appendAndSerialize(st.getHistoryRaw(), rec, now));
-    }
-
-    private static String scanInternalKnownMalwareComponents(File apkFile) {
-        try (ZipFile zf = new ZipFile(apkFile)) {
-            Enumeration<? extends ZipEntry> entries = zf.entries();
-            byte[] buf = new byte[16384];
-            while (entries.hasMoreElements()) {
-                ZipEntry ze = entries.nextElement();
-                String name = ze.getName();
-                long size = ze.getSize();
-                boolean relevant = "classes.dex".equals(name)
-                    || (name.startsWith("lib/") && name.endsWith(".so"))
-                    || (name.startsWith("assets/") && name.endsWith(".proto"));
-                if (!relevant || size <= 0 || size > 2L * 1024L * 1024L) continue;
-                try (InputStream in = zf.getInputStream(ze)) {
-                    MessageDigest md = MessageDigest.getInstance("SHA-256");
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        md.update(buf, 0, n);
-                    }
-                    String hit = ApkStructureRules.matchKnownMalwareComponentSha256(toHex(md.digest()));
-                    if (hit != null) return hit + " (" + name + ")";
-                } catch (IOException | NoSuchAlgorithmException ignored) {
-                    // Continue scanning remaining entries
-                }
-            }
-        } catch (IOException | RuntimeException ignored) {
-            // Handled by ApkStructureRules
-        }
-        return null;
     }
 
     private static String sanitizeEntryLabel(String raw) {

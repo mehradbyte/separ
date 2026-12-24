@@ -86,7 +86,7 @@ public final class LinkAnalyzer {
     private static final Pattern URL_PATTERN = Pattern.compile(
         "(?i)(?:https?://[^\\s<>\"'\\u200c\\u200f\\u202a-\\u202e]+|" +
         "(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{2,5})?/[^\\s<>\"'\\u200c\\u200f]*|" +
-        "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:ir|com|net|org|shop|site|click|online|xyz|top|info|app|dev|gle|co|io|me|link|tk|ml|ga|cf|gq|pro|vip|store|club|live|icu|cc|tv|in|ru|uk|de|fr|buzz|cfd|sbs|work|cam|pw|fun|rest)(?::\\d{2,5})?(?:/[^\\s<>\"'\\u200c\\u200f]*)?)"
+        "(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:ir|com|net|org|shop|site|click|online|xyz|top|info|app|dev|gle|co|io|me|link|tk|ml|ga|cf|gq|pro|vip|store|club|live|icu|cc|tv|in|ru|uk|de|fr|buzz|cfd|sbs|work|cam|pw|fun|rest|space|lol|cyou|forum|lifestyle|food|yachts|yt|tr|skin|lat|help|st|ca|my|ro)(?::\\d{2,5})?(?:/[^\\s<>\"'\\u200c\\u200f]*)?)"
     );
 
     private static final Pattern CALL_FORWARDING_CODE_PATTERN = Pattern.compile(
@@ -103,7 +103,8 @@ public final class LinkAnalyzer {
 
     private static final List<String> FREE_CLOUD_HOST_SUFFIXES = Arrays.asList(
         "pages.dev", "workers.dev", "vercel.app", "netlify.app", "web.app", "firebaseapp.com",
-        "github.io", "onrender.com", "sites.google.com", "forms.gle", "storage.googleapis.com"
+        "github.io", "onrender.com", "sites.google.com", "forms.gle", "storage.googleapis.com",
+        "edgeone.dev", "freehost.io"
     );
 
     private static final List<String> EPHEMERAL_TUNNEL_SUFFIXES = Arrays.asList(
@@ -139,13 +140,36 @@ public final class LinkAnalyzer {
         "plnk.ir", "rizy.ir", "opizo.com", "l1l.ir", "1da.ir", "t.ly", "tiny.cc", "v.gd", "kutt.it"
     )));
 
+    private static final Pattern VELORA_OFFMODE_SMS_PATTERN = Pattern.compile(
+        "(?s)(?:\\uA730:|\\bꜰ:).*?(?:\\uA731:|\\bꜱ:)"
+    );
+
+    private static final Pattern OPERATOR_SMS_CMD_PATTERN = Pattern.compile(
+        "(?i)(?:^|\\s)(?:[2-9A-HJ-NP-Z]{5}\\s+)?(?:vpndomain\\s+[a-z0-9.-]+\\.[a-z]{2,}|offmodeoff|banksms\\b|cardnumbers\\b|offmode\\s+(?:on|off|\\+98|09))"
+    );
+
+    private static final List<String> SOCIAL_LURE_KEYWORDS = Arrays.asList(
+        "آگهی ترحیم", "اگهی ترحیم", "اطلاعیه دفن", "تشییع جنازه", "اعلامیه دفن",
+        "مجلس ختم", "مراسم سوگواری", "مراسم عزاداری", "کارنامه ماهانه", "کارت دعوت تولد",
+        "دعوت شدگان عروسی", "مهمانان عروسی", "اوت نفوذ شاد", "استخدامی شرکت نفت",
+        "استخدامی بانک", "گاز ملی",
+        "مدارک گم‌شده", "مدارک گم شده", "کارت عروسی", "کارت پستال", "دعوتنامه", "دعوت نامه",
+        "رفع فیلتری روبیکا", "خدمات شاد", "مداحی"
+    );
+
     private static final List<String> INSTALL_CUE_KEYWORDS = Arrays.asList(
         "نصب", "دانلود", "اپلیکیشن", "برنامه را نصب", "فایل نصبی", "نسخه جدید", "بروزرسانی",
         "به‌روزرسانی", "apk", "install", "download", "دعوت نامه", "دعوتنامه", "کارت عروسی",
         "عکس یادگاری", "یادگاری", "آلبوم", "خاطرات", "دوستیابی", "صیغه", "فیلترشکن", "اتوکلیکر",
         "استخدامی", "فرم استخدام", "اسکین لینکی", "فعالسازی اسکین", "فعال‌سازی اسکین",
         "پت یار", "پت‌یار", "واگذاری سگ", "واگذاری گربه", "سرپرست مسئولیت", "واگذاری تراکتور",
-        "ماشین آلات کشاورزی", "ماشین‌آلات کشاورزی"
+        "ماشین آلات کشاورزی", "ماشین‌آلات کشاورزی",
+        "آگهی ترحیم", "اگهی ترحیم", "اطلاعیه دفن", "تشییع جنازه", "اعلامیه دفن",
+        "مجلس ختم", "مراسم سوگواری", "مراسم عزاداری", "کارنامه ماهانه", "کارت دعوت تولد",
+        "دعوت شدگان عروسی", "مهمانان عروسی", "اوت نفوذ شاد", "استخدامی شرکت نفت",
+        "استخدامی بانک", "گاز ملی",
+        "مدارک گم‌شده", "مدارک گم شده", "کارت پستال", "مداحی",
+        "رفع فیلتری روبیکا", "خدمات شاد", "بخشنامه", "مشاهده پرینت"
     );
 
     private static final List<String> CREDENTIAL_BANK_KEYWORDS = Arrays.asList(
@@ -158,12 +182,15 @@ public final class LinkAnalyzer {
         "غیر فعال نشود", "اسنپ‌پی", "اسنپ پی", "اعتبار اسنپ", "اعتبار ترب", "ترب‌پی", "ترب پی",
         "دیجی‌پی", "دیجی پی", "نوبیتکس", "رمزینکس", "والکس", "صرافی تبدیل", "کیف پول ارز", "تتر",
         "بسته حمایتی", "بسته معیشتی", "کمک هزینه", "کمک‌هزینه", "اینترنت رایگان", "قرعه کشی",
-        "قرعه‌کشی", "جایزه نقدی", "شب یلدا", "هدیه یلدا", "عیدی", "کیوبانک", "بلو جونیور", "بلوجونیور"
+        "قرعه‌کشی", "جایزه نقدی", "شب یلدا", "هدیه یلدا", "عیدی", "کیوبانک", "بلو جونیور", "بلوجونیور",
+        "قبض گاز", "گاز ملی", "بیت‌پین", "بیت پین", "تترلند", "اکسکوینو", "trustwallet", "tronlink"
     );
 
     private static final Set<String> HIGH_ABUSE_TLDS = Collections.unmodifiableSet(new LinkedHashSet<>(Arrays.asList(
         "shop", "site", "click", "xyz", "top", "online", "icu", "vip", "tk", "ml", "ga", "cf", "gq",
-        "live", "pro", "buzz", "cfd", "sbs", "work", "cam", "pw", "fun", "rest", "store"
+        "live", "pro", "buzz", "cfd", "sbs", "work", "cam", "pw", "fun", "rest", "store",
+        "space", "lol", "cyou", "forum", "lifestyle", "food", "yachts",
+        "cc", "yt", "skin", "lat", "help"
     )));
 
     /**
@@ -184,7 +211,10 @@ public final class LinkAnalyzer {
      * PHP phishing kit script paths observed in Iranian fake Shaparak / "کسر موج" panels.
      */
     private static final List<String> FAKE_GATEWAY_PATH_PATTERNS = Arrays.asList(
-        "/info.php", "/shaparak.php", "/mellat.php", "/sadad.php", "/sep.php", "/pay.php", "/payment.php", "/bank.php", "/download.php"
+        "/info.php", "/shaparak.php", "/mellat.php", "/sadad.php", "/sep.php", "/pay.php", "/payment.php",
+        "/bank.php", "/download.php", "/received.php", "/getsettings", "/gateway",
+        "/recive.php", "/file2.php", "/botup/", "/s/form.php", "/mehr/rat.html",
+        "/iran_khoodro/", "/seepah/", "/ports/", "/cmd_router", "/dm.txt"
     );
 
     private static final List<String> SPOOFED_PATH_BRAND_PATTERNS = Arrays.asList(
@@ -226,6 +256,7 @@ public final class LinkAnalyzer {
 
         VerifiedServices.Service mentionedService = VerifiedServices.findMentionedService(normalizedText);
         boolean hasCredentialCue = containsAny(normalizedText, CREDENTIAL_BANK_KEYWORDS);
+        boolean hasSocialLureCue = containsAny(normalizedText, SOCIAL_LURE_KEYWORDS);
         boolean hasInstallCue = containsAny(normalizedText, INSTALL_CUE_KEYWORDS);
         boolean hasVideoLureCue = containsAny(normalizedText, VIDEO_LURE_KEYWORDS);
         boolean hasTelegramLureCue = containsAny(normalizedText, TELEGRAM_MINIAPP_LURE_KEYWORDS);
@@ -239,6 +270,39 @@ public final class LinkAnalyzer {
                 "این کد دستوری تماس‌های ورودی شما (از جمله تماس صوتی رمز پویا و کدهای امنیتی) را روی شمارهٔ فرد دیگری دایورت می‌کند. هرگز آن را شماره‌گیری نکن!",
                 65,
                 "قاعدهٔ رفتاری: کد دایورت تماس"
+            ));
+        }
+
+        // 1b. Velora Off-Mode SMS exfiltration format (ꜰ: / ꜱ:) & operator SMS C2 commands
+        if (VELORA_OFFMODE_SMS_PATTERN.matcher(input).find()) {
+            totalWeight += 70;
+            evidence.add(new Evidence(
+                "الگوی سرقت پیامک در حالت آفلاین (Off-Mode SMS)",
+                "ساختار «ꜰ: / ꜱ:» دقیقاً قالب فوروارد خودکار پیامک‌های بانکی در بدافزار Velora/Vision هنگام قطع اینترنت است! فوراً حالت هواپیما را روشن کن و پیامک‌های ارسالی و برنامه‌های تازه‌نصب‌شده را بررسی کن.",
+                70,
+                MalvoraThreatFeed.ATTRIBUTION
+            ));
+        }
+        if (OPERATOR_SMS_CMD_PATTERN.matcher(normalizedText).find()) {
+            totalWeight += 60;
+            evidence.add(new Evidence(
+                "الگوی فرمان پیامکی کنترل بدافزار (SMS C2 / vpndomain)",
+                "این متن شبیه فرمان پیامکی هکر برای تغییر سرور یا کنترل از راه دور بدافزارهای Velora/Zirex است.",
+                60,
+                MalvoraThreatFeed.ATTRIBUTION
+            ));
+        }
+
+        // 1c. Known scammer TRON/TON crypto wallet addresses (MALVORA / Webamooz)
+        String walletHit = MalvoraThreatFeed.matchCryptoWallet(input);
+        if (walletHit != null) {
+            hasKnownDanger = true;
+            totalWeight += 100;
+            evidence.add(new Evidence(
+                "کیف پول رمزارز ثبت‌شده در شبکهٔ کلاهبرداری (" + walletHit.substring(0, walletHit.indexOf(':')) + ")",
+                "این آدرس کیف پول در فهرست آدرس‌های مرتبط با بات‌های فروش پنل بدافزار یا کلاهبرداری کارت بانکی ثبت شده است. هرگز وجهی واریز نکن.",
+                100,
+                MalvoraThreatFeed.ATTRIBUTION
             ));
         }
 
@@ -316,6 +380,18 @@ public final class LinkAnalyzer {
                     100,
                     hit.source
                 ));
+            } else {
+                String ipHit = MalvoraThreatFeed.matchMaliciousIp(parsed.host);
+                if (ipHit != null) {
+                    hasKnownDanger = true;
+                    totalWeight += 100;
+                    evidence.add(new Evidence(
+                        "تطبیق آدرس IP با فهرست سرورهای بدافزار (" + parsed.host + ")",
+                        ipHit,
+                        100,
+                        MalvoraThreatFeed.ATTRIBUTION
+                    ));
+                }
             }
 
             String lowerPath = parsed.pathAndQuery.toLowerCase(Locale.ROOT);
@@ -461,7 +537,8 @@ public final class LinkAnalyzer {
                 }
             }
 
-            if (owner == null && containsAny(lowerPath, FAKE_GATEWAY_PATH_PATTERNS)) {
+            if (owner == null && (containsAny(lowerPath, FAKE_GATEWAY_PATH_PATTERNS)
+                || (lowerPath.contains("/data/") && lowerPath.contains("/rat/")))) {
                 totalWeight += 35;
                 evidence.add(new Evidence(
                     "مسیر مشکوک درگاه پرداخت جعلی در آدرس",
@@ -542,6 +619,14 @@ public final class LinkAnalyzer {
                     "متن پیام به امور بانکی، پرداخت یا کد پیامکی اشاره دارد، اما دامنهٔ «" + parsed.host + "» جزو دامنه‌های رسمی ثبت‌شده در سپر نیست.",
                     35,
                     "قاعدهٔ رفتاری: موضوع مالی روی دامنهٔ غیررسمی"
+                ));
+            } else if (hasSocialLureCue && owner == null && !anyUrlMismatchesMentionedService) {
+                totalWeight += 30;
+                evidence.add(new Evidence(
+                    "طعمهٔ رایج مهندسی اجتماعی/پخش بدافزار روی دامنهٔ ناشناس",
+                    "عنوان‌هایی مثل کارت عروسی، آگهی ترحیم، مدارک گم‌شده، کارت پستال، خدمات شاد یا رفع فیلتری روبیکا از طعمه‌های اصلی پخش بدافزار در ایران هستند (MALVORA / Webamooz). پیش از باز کردن یا نصب هر فایلی از فرستنده مطمئن شو.",
+                    30,
+                    MalvoraThreatFeed.ATTRIBUTION
                 ));
             }
 
@@ -820,7 +905,9 @@ public final class LinkAnalyzer {
     }
 
     private static ParsedUrl parseUrl(String rawUrl) {
-        String candidate = rawUrl.trim();
+        String candidate = rawUrl
+            .replaceAll("[\\u200B\\u200C\\u200D\\u200E\\u200F\\uFEFF\\u2800\\u3164]", "")
+            .trim();
         boolean hasExplicitScheme = candidate.toLowerCase(Locale.ROOT).startsWith("http://")
             || candidate.toLowerCase(Locale.ROOT).startsWith("https://");
         String withScheme = hasExplicitScheme ? candidate : "https://" + candidate;

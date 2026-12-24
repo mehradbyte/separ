@@ -117,7 +117,7 @@ public final class VerifiedServices {
         new Service(
             "bmi",
             "بانک ملی ایران",
-            Arrays.asList("bmi.ir", "sadadpsp.ir"),
+            Arrays.asList("bmi.ir", "baambank.ir", "sadadpsp.ir"),
             Arrays.asList("بانک ملی", "بام ملی", "سداد", "bmi"),
             null
         ),
@@ -217,6 +217,27 @@ public final class VerifiedServices {
             "صرافی اکسیر",
             Arrays.asList("exir.io"),
             Arrays.asList("صرافی اکسیر", "حساب اکسیر", "exir.io"),
+            null
+        ),
+        new Service(
+            "bitpin",
+            "صرافی بیت‌پین",
+            Arrays.asList("bitpin.ir"),
+            Arrays.asList("بیت‌پین", "بیت پین", "bitpin"),
+            null
+        ),
+        new Service(
+            "tetherland",
+            "صرافی تترلند",
+            Arrays.asList("tetherland.com"),
+            Arrays.asList("تترلند", "tetherland"),
+            null
+        ),
+        new Service(
+            "excoino",
+            "صرافی اکسکوینو",
+            Arrays.asList("excoino.com"),
+            Arrays.asList("اکسکوینو", "excoino"),
             null
         ),
         new Service(

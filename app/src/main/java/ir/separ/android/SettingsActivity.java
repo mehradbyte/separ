@@ -341,6 +341,7 @@ public final class SettingsActivity extends Activity {
                         : "محدود به <queries> تعریف‌شده (کانال Play بدون QUERY_ALL_PACKAGES)") + "\n"
                     + "• دستگاه: " + oem.vendor.displayNameFa + " (API " + Build.VERSION.SDK_INT + ")\n"
                     + "• مجوز اینترنت، پیامک، دوربین، گالری، دسترس‌پذیری، Overlay، شناسهٔ تلفن و VPN: ندارد ✓\n"
+                    + "• منبع بخشی از شاخص‌های تهدید آفلاین: MALVORA / Webamooz (CC BY 4.0 / MIT)\n"
                     + "• اثرانگشت امضای دیجیتال (SHA-256):\n" + signingSha,
                 12,
                 UiKit.SLATE,

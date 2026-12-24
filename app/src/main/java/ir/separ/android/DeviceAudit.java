@@ -4,10 +4,12 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
@@ -158,6 +160,7 @@ final class DeviceAudit {
             boolean separFake = !system && AuditRules.isSeparImpersonation(rawLabel, pkg.packageName);
             boolean chromeFake = !system && AuditRules.isChromeImpersonation(rawLabel, pkg.packageName);
             boolean systemFake = !system && AuditRules.isSystemAppImpersonation(rawLabel, pkg.packageName);
+            boolean popularCloak = !system && AuditRules.isPopularAppCloaking(rawLabel, pkg.packageName);
             boolean webApkFake = !system && AuditRules.isSuspiciousPhishingWebApk(rawLabel, pkg.packageName);
 
             String knownMalwareDetail = !system ? ApkStructureRules.matchKnownMalwarePackage(pkg.packageName) : null;
@@ -169,10 +172,14 @@ final class DeviceAudit {
                 anyNonSystemAccessibilityActive = true;
             }
             boolean suspiciousPackerOrTampering = false;
+            boolean reviewOnlyPackerCue = false;
+            String structuralMalwareDetail = null;
             boolean notifListenerDeclared = false;
             boolean accessibilityDeclared = false;
             boolean vpnServiceDeclared = false;
             boolean nfcHceDeclared = false;
+            boolean syncAdapterDeclared = false;
+            boolean multiLauncherAliasCloak = false;
             BankAppVerifier.Result bankVerification = null;
 
             if (!system) {
@@ -185,9 +192,12 @@ final class DeviceAudit {
                 accessibilityDeclared = details.accessibilityDeclared;
                 vpnServiceDeclared = details.vpnServiceDeclared;
                 nfcHceDeclared = details.nfcHceDeclared;
+                syncAdapterDeclared = details.syncAdapterDeclared;
+                multiLauncherAliasCloak = details.multiLauncherAliasCloak;
                 if (details.activityChromeCloak) chromeFake = true;
                 if (details.activitySeparCloak) separFake = true;
                 if (details.activitySystemCloak) systemFake = true;
+                if (details.activityPopularCloak) popularCloak = true;
                 if (details.activityHiddenName) suspiciousName = true;
 
                 if (knownMalwareDetail == null && details.cert != null) {
@@ -209,9 +219,15 @@ final class DeviceAudit {
                         ApkStructureRules.ZipInspection zip = ApkStructureRules.inspectApkZip(apkFile, true);
                         if (zip.isHighRiskPackerOrTampering()) {
                             suspiciousPackerOrTampering = true;
-                        } else if (customFactory && (zip.hasSmallStubDex() || zip.hasDisguisedEncryptedAsset()
-                            || zip.hasLargeEncryptedProto() || (hasSmsAny && zip.nativeSoCount > 0))) {
+                            structuralMalwareDetail = zip.buildForensicHighlightFa();
+                        } else if (customFactory && (zip.hasSmallStubDex() || zip.hasLargeEncryptedProto()
+                            || (zip.hasDisguisedEncryptedAsset() && (zip.classesDexSize < 1_000_000 || hasSmsAny))
+                            || (hasSmsAny && zip.nativeSoCount > 0))) {
                             suspiciousPackerOrTampering = true;
+                            structuralMalwareDetail = zip.buildForensicHighlightFa();
+                        }
+                        if (zip.hasReviewOnlyPackerCue()) {
+                            reviewOnlyPackerCue = true;
                         }
                     }
                 }
@@ -273,7 +289,12 @@ final class DeviceAudit {
                 webApkFake,
                 vpnServiceDeclared,
                 nfcHceDeclared,
-                bankVerification
+                bankVerification,
+                popularCloak,
+                syncAdapterDeclared,
+                multiLauncherAliasCloak,
+                structuralMalwareDetail,
+                reviewOnlyPackerCue
             );
             if (result.tier == 2) highCount++;
             else if (result.tier == 1) mediumCount++;
@@ -398,7 +419,10 @@ final class DeviceAudit {
         boolean actChrome = false;
         boolean actSepar = false;
         boolean actSystem = false;
+        boolean actPopular = false;
         boolean actHidden = false;
+        boolean syncAdapterDeclared = false;
+        boolean multiLauncherAliasCloak = false;
         boolean inspectFailed = false;
         CertInfo cert = null;
         try {
@@ -408,6 +432,28 @@ final class DeviceAudit {
             int disabledFlag = Build.VERSION.SDK_INT >= 24
                 ? PackageManager.MATCH_DISABLED_COMPONENTS
                 : PackageManager.GET_DISABLED_COMPONENTS;
+            Set<String> launcherActivityNames = new HashSet<>();
+            try {
+                List<ResolveInfo> syncSvcs = pm.queryIntentServices(
+                    new Intent("android.content.SyncAdapter").setPackage(packageName), disabledFlag);
+                List<ResolveInfo> authSvcs = pm.queryIntentServices(
+                    new Intent("android.accounts.AccountAuthenticator").setPackage(packageName), disabledFlag);
+                syncAdapterDeclared = (syncSvcs != null && !syncSvcs.isEmpty())
+                    || (authSvcs != null && !authSvcs.isEmpty());
+                List<ResolveInfo> launchers = pm.queryIntentActivities(
+                    new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName),
+                    disabledFlag);
+                if (launchers != null) {
+                    for (ResolveInfo ri : launchers) {
+                        if (ri != null && ri.activityInfo != null && ri.activityInfo.name != null) {
+                            launcherActivityNames.add(ri.activityInfo.name);
+                        }
+                    }
+                }
+                multiLauncherAliasCloak = launchers != null && launchers.size() >= 3;
+            } catch (RuntimeException ignored) {
+                // Non-fatal fallback
+            }
             PackageInfo detail = pm.getPackageInfo(
                 packageName,
                 PackageManager.GET_SERVICES | PackageManager.GET_ACTIVITIES | disabledFlag | sigFlag
@@ -428,14 +474,21 @@ final class DeviceAudit {
                         try {
                             CharSequence cs = act.loadLabel(pm);
                             if (cs != null) {
+                                // Keep Chrome/Separ/Popular-app cloaking checks across ALL activities (including disabled Velora aliases).
+                                // Restrict generic system-name ("Settings"/"تنظیمات") and hidden-char checks to LAUNCHER activities
+                                // so legitimate internal preferences/SDK screens never trigger false positives.
                                 String s = cs.toString();
+                                boolean isLauncher = act.name != null && launcherActivityNames.contains(act.name);
                                 if (AuditRules.isChromeImpersonation(s, packageName)) actChrome = true;
                                 if (AuditRules.isSeparImpersonation(s, packageName)) actSepar = true;
-                                if (AuditRules.isSystemAppImpersonation(s, packageName)) actSystem = true;
-                                boolean hiddenHit = act.exported
-                                    ? AuditRules.hasSuspiciousHiddenNameChars(s)
-                                    : AuditRules.hasHardHiddenNameChars(s);
-                                if (hiddenHit) actHidden = true;
+                                if (isLauncher && AuditRules.isSystemAppImpersonation(s, packageName)) actSystem = true;
+                                if (AuditRules.isPopularAppCloaking(s, packageName)) actPopular = true;
+                                if (isLauncher) {
+                                    boolean hiddenHit = act.exported
+                                        ? AuditRules.hasSuspiciousHiddenNameChars(s)
+                                        : AuditRules.hasHardHiddenNameChars(s);
+                                    if (hiddenHit) actHidden = true;
+                                }
                             }
                         } catch (RuntimeException ignored) {
                             // Ignore malformed activity label resources
@@ -447,7 +500,7 @@ final class DeviceAudit {
         } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
             inspectFailed = true;
         }
-        return new PerAppDetails(notifDeclared, accDeclared, vpnDeclared, nfcHceDeclared, actChrome, actSepar, actSystem, actHidden, inspectFailed, cert);
+        return new PerAppDetails(notifDeclared, accDeclared, vpnDeclared, nfcHceDeclared, actChrome, actSepar, actSystem, actPopular, actHidden, syncAdapterDeclared, multiLauncherAliasCloak, inspectFailed, cert);
     }
 
     @SuppressWarnings("deprecation")
@@ -593,7 +646,10 @@ final class DeviceAudit {
         final boolean activityChromeCloak;
         final boolean activitySeparCloak;
         final boolean activitySystemCloak;
+        final boolean activityPopularCloak;
         final boolean activityHiddenName;
+        final boolean syncAdapterDeclared;
+        final boolean multiLauncherAliasCloak;
         final boolean inspectFailed;
         final CertInfo cert;
 
@@ -605,7 +661,10 @@ final class DeviceAudit {
             boolean activityChromeCloak,
             boolean activitySeparCloak,
             boolean activitySystemCloak,
+            boolean activityPopularCloak,
             boolean activityHiddenName,
+            boolean syncAdapterDeclared,
+            boolean multiLauncherAliasCloak,
             boolean inspectFailed,
             CertInfo cert
         ) {
@@ -616,7 +675,10 @@ final class DeviceAudit {
             this.activityChromeCloak = activityChromeCloak;
             this.activitySeparCloak = activitySeparCloak;
             this.activitySystemCloak = activitySystemCloak;
+            this.activityPopularCloak = activityPopularCloak;
             this.activityHiddenName = activityHiddenName;
+            this.syncAdapterDeclared = syncAdapterDeclared;
+            this.multiLauncherAliasCloak = multiLauncherAliasCloak;
             this.inspectFailed = inspectFailed;
             this.cert = cert;
         }

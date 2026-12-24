@@ -383,6 +383,11 @@ public final class VpnConfigRules {
         OfflineThreatList.Indicator hitHost = list.matchDomain(host);
         if (hitHost != null) {
             high.add("میزبان این کانفیگ در فهرست شاخص‌های خطر آفلاین ثبت شده است (" + hitHost.noteFa + ").");
+        } else {
+            String ipHit = MalvoraThreatFeed.matchMaliciousIp(host);
+            if (ipHit != null) {
+                high.add("میزبان IP این کانفیگ در فهرست سرورهای بدافزار MALVORA ثبت شده است (" + ipHit + ").");
+            }
         }
         if (sni != null && !sni.trim().isEmpty() && !sni.equalsIgnoreCase(host)) {
             OfflineThreatList.Indicator hitSni = list.matchDomain(sni.trim());

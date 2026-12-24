@@ -1,12 +1,12 @@
 # سپر (Separ) — اپ اندروید متن‌باز ضد فیشینگ برای کاربران ایران
 
-نسخهٔ رسمی فعلی: **`1.4.0`** (`versionCode 27`) · حجم APK: **حدود ۳۲۳ کیلوبایت (`322.62 KiB`)**  
+نسخهٔ رسمی فعلی: **`1.5.0`** (`versionCode 28` · فقط کانال `direct`) · حجم APK: **حدود ۳۵۴ کیلوبایت (`354.04 KiB`)**  
 📥 **کافه‌بازار:** [cafebazaar.ir/app/ir.separ.android](https://cafebazaar.ir/app/ir.separ.android) · **مایکت:** [myket.ir/app/ir.separ.android](https://myket.ir/app/ir.separ.android) · 🤖 **ربات تلگرام:** [@SeparSupport_bot](https://t.me/SeparSupport_bot)  
 پشتیبانی سازگار با نسخه‌های اندروید: **`minSdk 23` (اندروید ۶ مارشمالو) تا `targetSdk 35` (اندروید ۱۵)** — فوق‌العاده سبک، ۱۰۰٪ آفلاین و بدون نیاز به اینترنت.
 
 ---
 
-## قابلیت‌های کلیدی (نسخهٔ `1.4.0`)
+## قابلیت‌های کلیدی (نسخهٔ `1.5.0`)
 
 1. **طراحی ساده، راهنمای شروع، حالت تاریک خودکار و «حالت پدر و مادر (سالمندان)»:**
    - صفحهٔ اصلی مدرن با دکمهٔ یک‌لمسی **«چسباندن و بررسی»**، کارت وضعیت زنده **«🛡️ وضعیت حفاظت گوشی»** (با تفکیک دقیق بررسی دستی از پایش خودکار دوره‌ای و سلامت جاب) و دکمهٔ دائمی قرمز **«روی لینک زدم، چه کنم؟»**.
@@ -54,20 +54,26 @@
 
 ---
 
-## دستور ساخت و اجرای آزمون‌ها (۳۰۴ آزمون واحد هسته)
+## دستور ساخت و اجرای آزمون‌ها (۳۱۵ آزمون واحد + ۲۶ حمله و ۱۱ نمونهٔ سالم/ضد-فرار)
 
 ```powershell
-# ۱. اجرای آزمون‌های واحد هسته روی JDK 17+
-$files = @(Get-ChildItem app\src\main\java\ir\separ\android\core\*.java | ForEach-Object { $_.FullName }) + @("tests\SeparCoreTests.java")
+# ۱. اجرای آزمون‌های واحد هسته و آزمایشگاه شبیه‌سازی تهاجمی روی JDK 17+
+$files = @(Get-ChildItem app\src\main\java\ir\separ\android\core\*.java | ForEach-Object { $_.FullName }) + @("tests\SeparCoreTests.java", "tests\MalvoraAdversarialLab.java")
 javac -encoding UTF-8 -Xlint:all -d .\build-test @files
 java -cp .\build-test ir.separ.android.core.SeparCoreTests
+java -cp .\build-test ir.separ.android.core.MalvoraAdversarialLab --mode verify
 
-# ۲. ساخت نسخهٔ رسمی Release (با تنظیم متغیرهای محیطی کلید امضا)
-# SEPAR_KEYSTORE_PATH, SEPAR_KEYSTORE_PASSWORD, SEPAR_KEY_ALIAS, SEPAR_KEY_PASSWORD
-gradle :app:assembleDirectRelease :app:assemblePlayRelease :app:lintVitalDirectRelease :app:lintVitalPlayRelease
+# ۲. تولید فید هفتگی .sepr از MALVORA / Webamooz (بدون نیاز به کلید خصوصی)
+python tools\malvora_to_sepr.py --seq 8 --version 2026.12.24-v8 --out malvora_payload.txt
+
+# ۳. ساخت نسخهٔ رسمی Release (فقط direct)
+gradle :app:assembleDirectRelease :app:lintVitalDirectRelease
 ```
 
-مستندات مهندسی و امنیتی نسخهٔ `1.4.0`:
+### منبع داده‌های تهدیدات (Attribution)
+بخشی از شاخص‌های تهدید آفلاین، امضاهای ساختاری خانواده‌های بدافزار ایرانی و کلید عمومی رمزگشایی کانفیگ Velora از پروژهٔ متن‌باز **MALVORA / Webamooz** ([malvora.webamooz.com](https://malvora.webamooz.com) · `github.com/hregy/malvora`) تحت لایسنس‌های `CC BY 4.0` (داده‌ها و مستندات) و `MIT` (کد ابزارها) استفاده شده‌اند.
+
+مستندات مهندسی و امنیتی نسخهٔ `1.5.0`:
 - [`CHANGELOG.md`](CHANGELOG.md) · [`SECURITY_FIXES.md`](SECURITY_FIXES.md) · [`TEST_RESULTS.md`](TEST_RESULTS.md) · [`RULES_SCHEMA.md`](RULES_SCHEMA.md) · [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md)
 - راهنمای بدون نیاز به نصب اپ: [`docs/SETUP_GUIDE_NO_APP.md`](docs/SETUP_GUIDE_NO_APP.md)
 
