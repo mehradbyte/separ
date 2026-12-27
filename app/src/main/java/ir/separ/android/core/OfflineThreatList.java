@@ -225,7 +225,7 @@ public final class OfflineThreatList {
     }
 
     /**
-     * Default bundled offline list for v1.5.0 (sequenceNumber = 7).
+     * Default bundled offline list for v1.5.1 (sequenceNumber = 8).
      * Combines Separ field intelligence with the sanitized MALVORA / Webamooz feed (CC BY 4.0).
      */
     public static OfflineThreatList bundledDefault() {
@@ -344,11 +344,11 @@ public final class OfflineThreatList {
         ));
         MalvoraThreatFeed.appendIndicators(items);
         return new OfflineThreatList(
-            "2026.12.24-v7",
-            "2026-12-24",
+            "2026.12.26-v8",
+            "2026-12-26",
             SignatureStatus.BUNDLED_IN_APK,
             items,
-            7
+            8
         );
     }
 }

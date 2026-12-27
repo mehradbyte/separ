@@ -1,4 +1,25 @@
-# TEST_RESULTS — نتایج آزمون‌ها و وضعیت پذیرش نسخهٔ `1.5.0` (`versionCode 28`)
+# TEST_RESULTS — نتایج آزمون‌ها و وضعیت پذیرش نسخهٔ `1.5.1` (`versionCode 29`)
+
+تاریخ آخرین اجرا: `2026-12-28`  
+محیط ساخت: Windows x86_64 · JDK `17.0.21.1+2` · Gradle `8.11.1` · Android SDK `compileSdk 35` · Build-Tools `35.0.0`  
+وضعیت دستگاه واقعی اندروید (`adb devices`): **متصل نبود (`List of devices attached` خالی)** — تست زنده روی گوشی در نسخهٔ `1.5.1` اجرا نشد (آخرین تست زندهٔ کامل مربوط به `v1.5.0` روی `TECNO LI6` است).
+
+## ۰. نتایج بیلد و آزمون نسخهٔ `1.5.1` (`versionCode 29`, همگام‌سازی `hregy/malvora@b3aeca01`)
+
+| آزمون | دستور / ابزار | نتیجه | مدرک / جزئیات |
+|---|---|---|---|
+| کامپایل هسته + تست‌ها + آزمایشگاه تهاجمی | `javac -encoding UTF-8 -Xlint:all` | **PASS** | ۰ خطا، ۰ هشدار |
+| مجموعهٔ تست واحد و رگرسیون هسته | `java ir.separ.android.core.SeparCoreTests` | **PASS** | **`319/319` PASS** (`+4` تست جدید `v1.5.1`: `remotenewspider.shop`، `81.168.119.37`، پکیج‌های جدید و حذف `fox.com`/`s.com`) |
+| آزمایشگاه تهاجمی | `MalvoraAdversarialLab --mode verify` | **PASS** | **`attacks_detected=26/26`, `attacks_missed=0/26`, `benign_ok=11/11`, `false_positives=0/11`** |
+| ساخت Release امضاشده (`direct` فقط) | `gradle :app:assembleDirectRelease` | **PASS** | `BUILD SUCCESSFUL in 42s` (شامل `lintVitalDirectRelease` و R8) |
+| بررسی مجوزهای Manifest خروجی | `aapt2 dump badging` | **PASS** | `versionCode='29'`, `versionName='1.5.1'`, `minSdkVersion='23'`, `targetSdkVersion='35'`؛ فقط `QUERY_ALL_PACKAGES`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED` |
+| بررسی امضای APK | `apksigner verify --verbose --print-certs` | **PASS** | `Verifies` (`v1=true`, `v2=true`, `v3=false`) · Signer SHA-256: `342abf24a80b81b55574d103250db0313f2846429bb486f131c07bb6220764aa` (RSA 4096) |
+| خروجی نهایی | `Separ-v1.5.1-direct-release.apk` | **PASS** | **`357,036` بایت (`348.67 KiB`)** · `SHA-256: 550b338bfdce903c2e5190fa62d60460e5a2e82f95da688e4d5fc443be946294` |
+| تست زنده روی گوشی واقعی | `adb devices -l` | **SKIPPED** | دستگاهی متصل نبود |
+
+---
+
+## آرشیو نتایج نسخهٔ `1.5.0` (`versionCode 28`)
 
 تاریخ آخرین اجرا: `2026-12-24`  
 محیط ساخت: Windows x86_64 · JDK `17.0.21.1+2` · Gradle `8.11.1` · Android SDK `compileSdk 35` · Build-Tools `35.0.0`  

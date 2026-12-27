@@ -1412,7 +1412,7 @@ public final class SeparCoreTests {
         String certRogue = "9999999999999999999999999999999999999999999999999999999999999999";
 
         // 1. Valid signed bundle with bankcert (including colons/uppercase normalization)
-        String payloadOk = "version=2026.12.24-test8\nseq=8\ndate=2026-12-24\nschema=2\n"
+        String payloadOk = "version=2026.12.26-test9\nseq=9\ndate=2026-12-26\nschema=2\n"
             + "bankcert|com.pmb.mobile:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11|high|SyntheticTest|گواهی آزمایشی ملت\n"
             + "domain|bad-synthetic.example.invalid|high|SyntheticTest|دامنه آزمایشی\n";
         byte[] signedOk = buildSignedTestBundle(testKp, payloadOk.getBytes(StandardCharsets.UTF_8));
@@ -1430,35 +1430,35 @@ public final class SeparCoreTests {
             "P0.1: reload after restart preserves bankcert");
 
         // 3. Rollback protection: importing seq <= activeSeq fails
-        SignedRulesVerifier.VerificationResult resRollback = SignedRulesVerifier.verifyAndMerge(signedOk, testPubB64, base, 8);
-        require(!resRollback.ok, "P0.1: rollback seq=8 rejected when activeSeq=8");
+        SignedRulesVerifier.VerificationResult resRollback = SignedRulesVerifier.verifyAndMerge(signedOk, testPubB64, base, 9);
+        require(!resRollback.ok, "P0.1: rollback seq=9 rejected when activeSeq=9");
 
         // 4. Revocation: revoke_bankcert removes previously pinned bankcert and does not resurrect on merge
-        String payloadRevoke = "version=2026.12.24-test9\nseq=9\ndate=2026-12-24\nschema=2\n"
+        String payloadRevoke = "version=2026.12.26-test10\nseq=10\ndate=2026-12-26\nschema=2\n"
             + "revoke_bankcert|com.pmb.mobile:" + cert1 + "|high|SyntheticTest|لغو گواهی قدیمی\n";
         byte[] signedRevoke = buildSignedTestBundle(testKp, payloadRevoke.getBytes(StandardCharsets.UTF_8));
-        SignedRulesVerifier.VerificationResult resRev = SignedRulesVerifier.verifyAndMerge(signedRevoke, testPubB64, resImport.mergedList, 8);
+        SignedRulesVerifier.VerificationResult resRev = SignedRulesVerifier.verifyAndMerge(signedRevoke, testPubB64, resImport.mergedList, 9);
         require(resRev.ok && resRev.revokedCount == 1 && resRev.mergedList.pinnedBankCertsFor("com.pmb.mobile").isEmpty(),
             "P0.1: revoke_bankcert permanently removes revoked reference");
 
         // 5. Fail-closed validation: unknown type, malformed bankcert, or contradictory cert+bankcert REJECTS ENTIRE bundle
-        String payloadBadType = "version=2026.12.24-bad\nseq=10\ndate=2026-12-24\n"
+        String payloadBadType = "version=2026.12.26-bad\nseq=11\ndate=2026-12-26\n"
             + "weirdtype|foo|high|Test|note\n";
         require(!SignedRulesVerifier.verifyAndMerge(
-            buildSignedTestBundle(testKp, payloadBadType.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 7).ok,
+            buildSignedTestBundle(testKp, payloadBadType.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 8).ok,
             "P0.1: unknown record type rejects entire bundle");
 
-        String payloadBadBank = "version=2026.12.24-bad\nseq=10\ndate=2026-12-24\n"
+        String payloadBadBank = "version=2026.12.26-bad\nseq=11\ndate=2026-12-26\n"
             + "bankcert|com.pmb.mobile:not64hex|high|Test|note\n";
         require(!SignedRulesVerifier.verifyAndMerge(
-            buildSignedTestBundle(testKp, payloadBadBank.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 7).ok,
+            buildSignedTestBundle(testKp, payloadBadBank.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 8).ok,
             "P0.1: malformed bankcert hex rejects entire bundle");
 
-        String payloadConflict = "version=2026.12.24-bad\nseq=10\ndate=2026-12-24\n"
+        String payloadConflict = "version=2026.12.26-bad\nseq=11\ndate=2026-12-26\n"
             + "cert|" + cert1 + "|high|Test|malicious\n"
             + "bankcert|com.pmb.mobile:" + cert1 + "|high|Test|trusted\n";
         require(!SignedRulesVerifier.verifyAndMerge(
-            buildSignedTestBundle(testKp, payloadConflict.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 7).ok,
+            buildSignedTestBundle(testKp, payloadConflict.getBytes(StandardCharsets.UTF_8)), testPubB64, base, 8).ok,
             "P0.1: contradictory cert + bankcert rejects entire bundle");
 
         // 6. BankAppVerifier: exact package only (NO prefix matching!), multi-signer, valid rotation, missing signature
@@ -1695,13 +1695,21 @@ public final class SeparCoreTests {
                 && selfTestClean.evidence.isEmpty(),
             "v1.4.0: built-in self-test detects synthetic phishing and keeps official domain clean");
 
-        // v1.5.0 MALVORA integration & threat-feed assertions (Pass 1 + Pass 2)
-        require(base.sequenceNumber == 7 && base.domainCount() >= 180 && MalvoraThreatFeed.packageCount() == 38 && base.packageCount() >= 38 && base.apkCount() >= 162,
-            "v1.5.0: bundled threat list incorporates full sanitized MALVORA feed (38 packages)");
+        // v1.5.1 MALVORA integration & threat-feed assertions (b3aeca01 sync)
+        require(base.sequenceNumber == 8 && base.domainCount() >= 189 && MalvoraThreatFeed.packageCount() == 44 && base.packageCount() >= 44 && base.apkCount() >= 202,
+            "v1.5.1: bundled threat list incorporates 2026-12-26 MALVORA feed (44 packages, 189 domains, 202 APKs)");
         require(MalvoraThreatFeed.firebaseCount() == 26 && MalvoraThreatFeed.fcmNumberCount() == 7
-                && MalvoraThreatFeed.ipCount() == 13 && MalvoraThreatFeed.telegramBotCount() == 3
+                && MalvoraThreatFeed.ipCount() == 15 && MalvoraThreatFeed.telegramBotCount() == 3
                 && MalvoraThreatFeed.walletCount() >= 24,
-            "v1.5.0: MALVORA Firebase (26), FCM numbers (7), IPv4s (13), TG bots (3), and wallets (24) loaded");
+            "v1.5.1: MALVORA Firebase (26), FCM numbers (7), IPv4s (15), TG bots (3), and wallets (24) loaded");
+        require(LinkAnalyzer.analyze("https://remotenewspider.shop/data/6942175542/rat/9Ye602Uc/remote-panel/Received.php", "", base).verdict == LinkAnalyzer.Verdict.KNOWN_DANGER,
+            "v1.5.1: Spider RAT panel remotenewspider.shop flagged KNOWN_DANGER");
+        require(LinkAnalyzer.analyze("http://81.168.119.37/users/-1005832548690/ping", "", base).verdict == LinkAnalyzer.Verdict.KNOWN_DANGER,
+            "v1.5.1: Netix C2 IP 81.168.119.37 flagged KNOWN_DANGER");
+        require(base.matchPackage("com.drnull.v5") != null && base.matchPackage("com.sky.tools2") != null,
+            "v1.5.1: new MALVORA builder packages detected");
+        require(base.matchPackage("fox.com") == null && base.matchPackage("s.com") == null,
+            "v1.5.1: generic packages fox.com and s.com strictly excluded");
         require(MalvoraThreatFeed.matchFirebaseProject("prefix velora-7f23e suffix").equals("velora-7f23e")
                 && MalvoraThreatFeed.matchFirebaseProject("my-velora-7f23e-extra") == null
                 && MalvoraThreatFeed.matchFirebaseProject("mrherodot-cd996").equals("mrherodot-cd996")

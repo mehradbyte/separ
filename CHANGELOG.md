@@ -1,5 +1,24 @@
 # CHANGELOG — سپر (Separ)
 
+## [1.5.1] (`versionCode 29`) — 2026-12-28 *(فقط کانال رسمی `direct`)*
+
+> منبع شاخص‌ها: **MALVORA / Webamooz** — https://malvora.webamooz.com (`hregy/malvora@b3aeca01`، تاریخ ۲۶ دسامبر ۲۰۲۶، لایسنس داده‌ها `CC BY 4.0`).
+
+### همگام‌سازی کامل با آپدیت ۲۶ دسامبر ۲۰۲۶ MALVORA (`2026.12.26-v8`, `seq=8`)
+- **دامنه‌های مخرب (`MalvoraThreatFeed.DOMAINS_RAW`):** افزایش از `180` به **`189`** (`+9` دامنه جدید شامل پنل `Spider RAT` به نام `remotenewspider.shop` و `api.ele3ncsai0husy.sbs`، `Velora` شامل `api.haromsparon.click` / `haromsparon.click` / `c978e75f17.cp-stores.store`، `Lebeka` شامل `mmdbeti.cfd`، `XPhantom` شامل `wwontop.lol`، `ele3ncsai0husy.sbs` و `poogrszllslsd.store`).
+- **سرورهای IPv4 مخرب C2 (`MalvoraThreatFeed.IPS_RAW`):** افزایش از `13` به **`15`** (`+2` سرور `Netix RAT / xnotice`: `213.176.28.76` و `81.168.119.37`).
+- **هش‌های `SHA-256` نمونه‌های بدافزار (`MalvoraThreatFeed.APKS_RAW`):** افزایش از `162` به **`202`** (`+40` هش جدید).
+- **شناسه‌های بستهٔ بیلدرهای بدافزار (`MalvoraThreatFeed.PACKAGES_RAW`):** افزایش از `38` به **`44`** (`+6` پکیج مطمئن: `com.drnull.v5`، `com.errorforcode.netix`، `com.sky.tools2`، `com.spider.legend`، `ir.avanegar.core`، `mad.net`؛ شناسه‌های عمومی `fox.com` و `s.com` برای جلوگیری از خطای کاذب عمداً حذف شدند).
+- **ثابت ماندن بقیهٔ شاخص‌ها:** `26` شناسه Firebase، `7` شمارهٔ عددی FCM، `3` ربات تلگرام سرقت اطلاعات و `24` کیف‌پول TRON/TON کلاهبرداری (تغییر جدیدی در `b3aeca01` نداشتند).
+
+### راستی‌آزمایی و خروجی رسمی نسخهٔ `1.5.1` (فقط کانال `direct`)
+- `SeparCoreTests`: **`319/319` PASS** · `MalvoraAdversarialLab --mode verify`: **`26/26` شناسایی، `0/26` ازدست‌رفته، `11/11` نمونهٔ سالم بدون خطای کاذب**.
+- `Separ-v1.5.1-direct-release.apk` (`ir.separ.android` · کد `29`): **`357,036` بایت (`348.67 KiB`)** · فقط مجوزهای `QUERY_ALL_PACKAGES`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`.
+- `SHA-256`: `550b338bfdce903c2e5190fa62d60460e5a2e82f95da688e4d5fc443be946294`
+- تست زنده روی گوشی در این نوبت انجام نشد (دستگاهی به ADB متصل نبود).
+
+---
+
 ## [1.5.0] (`versionCode 28`) — 2026-12-24 *(فقط کانال رسمی `direct`)*
 
 > منبع شاخص‌ها و الگوریتم‌های مهندسی معکوس‌شده: **MALVORA / Webamooz** — https://malvora.webamooz.com (لایسانس داده‌ها `CC BY 4.0`، کد `MIT`).
